@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Sparkles, X, Send, Mic, MicOff, Volume2, VolumeX, Globe, Monitor, MonitorOff, Eye } from 'lucide-react';
+import { Sparkles, X, Send, Mic, MicOff, Volume2, VolumeX, Globe, Monitor, MonitorOff, Eye, GripVertical } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import NoraAvatar from './NoraAvatar';
 import { speakNoraFemale, captureVideoFrameBase64 } from '../utils/noraMedia';
@@ -18,7 +18,109 @@ export default function NoraCopilotWidget({ token, user }: NoraCopilotWidgetProp
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [visionCapable, setVisionCapable] = useState<boolean>(true);
   const screenVideoRef = useRef<HTMLVideoElement>(null);
+  const pillRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const suppressClickRef = useRef(false);
+  const dragInfoRef = useRef<{
+    active: boolean;
+    hasMoved: boolean;
+    startClientX: number;
+    startClientY: number;
+    origLeft: number;
+    origTop: number;
+    elWidth: number;
+    elHeight: number;
+  } | null>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(() => {
+    try {
+      const saved = localStorage.getItem('nora_widget_pos');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number') return parsed;
+      }
+    } catch {}
+    return null;
+  });
+  const [isDragging, setIsDragging] = useState(false);
   const isStudent = user?.role === 'STUDENT';
+
+  const clampPos = (x: number, y: number, w: number, h: number) => ({
+    x: Math.max(8, Math.min(window.innerWidth - w - 8, x)),
+    y: Math.max(8, Math.min(window.innerHeight - h - 8, y)),
+  });
+
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      const info = dragInfoRef.current;
+      if (!info || !info.active) return;
+      const dx = e.clientX - info.startClientX;
+      const dy = e.clientY - info.startClientY;
+      if (!info.hasMoved && Math.hypot(dx, dy) < 5) return;
+      info.hasMoved = true;
+      suppressClickRef.current = true;
+      setIsDragging(true);
+      const next = clampPos(info.origLeft + dx, info.origTop + dy, info.elWidth, info.elHeight);
+      setPos(next);
+    };
+
+    const handlePointerUp = () => {
+      const info = dragInfoRef.current;
+      if (!info) return;
+      if (info.hasMoved) {
+        setPos((latest) => {
+          if (latest) {
+            try { localStorage.setItem('nora_widget_pos', JSON.stringify(latest)); } catch {}
+          }
+          return latest;
+        });
+        setTimeout(() => { suppressClickRef.current = false; }, 60);
+      }
+      dragInfoRef.current = null;
+      setIsDragging(false);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pos) return;
+    const syncBounds = () => {
+      const el = open ? panelRef.current : pillRef.current;
+      const w = el ? el.offsetWidth : (open ? Math.min(400, window.innerWidth - 24) : 200);
+      const h = el ? el.offsetHeight : (open ? Math.min(560, window.innerHeight - 40) : 48);
+      setPos((prev) => (prev ? clampPos(prev.x, prev.y, w, h) : prev));
+    };
+    const id = requestAnimationFrame(syncBounds);
+    window.addEventListener('resize', syncBounds);
+    return () => {
+      cancelAnimationFrame(id);
+      window.removeEventListener('resize', syncBounds);
+    };
+  }, [open]);
+
+  const startDrag = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const targetEl = open ? panelRef.current : pillRef.current;
+    if (!targetEl) return;
+    const rect = targetEl.getBoundingClientRect();
+    dragInfoRef.current = {
+      active: true,
+      hasMoved: false,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origLeft: rect.left,
+      origTop: rect.top,
+      elWidth: rect.width,
+      elHeight: rect.height,
+    };
+  };
 
   const [messages, setMessages] = useState<Array<{ role: 'nora' | 'user'; text: string; usedAI?: boolean; sawScreen?: boolean }>>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -159,16 +261,21 @@ export default function NoraCopilotWidget({ token, user }: NoraCopilotWidgetProp
     <>
       {!open && (
         <button
+          ref={pillRef}
           type="button"
-          onClick={() => setOpen(true)}
+          onPointerDown={startDrag}
+          onClick={() => {
+            if (suppressClickRef.current) return;
+            setOpen(true);
+          }}
+          title="Drag to move Nora AI or click to open"
           style={{
             position: 'fixed',
-            bottom: 22,
-            right: 22,
+            ...(pos ? { left: pos.x, top: pos.y } : { bottom: 22, right: 22 }),
             zIndex: 45,
             display: 'flex',
             alignItems: 'center',
-            gap: 10,
+            gap: 8,
             padding: '8px 16px 8px 8px',
             borderRadius: 999,
             border: '1px solid rgba(99,102,241,0.5)',
@@ -176,10 +283,13 @@ export default function NoraCopilotWidget({ token, user }: NoraCopilotWidgetProp
             color: '#fff',
             fontWeight: 800,
             fontSize: '0.82rem',
-            cursor: 'pointer',
+            cursor: isDragging ? 'grabbing' : 'grab',
+            userSelect: 'none',
+            touchAction: 'none',
             boxShadow: '0 12px 32px rgba(37,99,235,0.35)',
           }}
         >
+          <GripVertical size={13} style={{ opacity: 0.65, flexShrink: 0 }} />
           <div style={{ width: 32, height: 32, borderRadius: '50%', overflow: 'hidden', border: '1.5px solid #38bdf8', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0f172a' }}>
             <Sparkles size={16} color="#38bdf8" />
           </div>
@@ -190,10 +300,10 @@ export default function NoraCopilotWidget({ token, user }: NoraCopilotWidgetProp
 
       {open && (
         <div
+          ref={panelRef}
           style={{
             position: 'fixed',
-            bottom: 22,
-            right: 22,
+            ...(pos ? { left: pos.x, top: pos.y } : { bottom: 22, right: 22 }),
             zIndex: 60,
             width: 400,
             maxWidth: 'calc(100vw - 24px)',
@@ -208,8 +318,10 @@ export default function NoraCopilotWidget({ token, user }: NoraCopilotWidgetProp
             overflow: 'hidden',
           }}
         >
-          {/* Visible Nora Header Card */}
+          {/* Visible Nora Header Card (Draggable Handle) */}
           <div
+            onPointerDown={startDrag}
+            title="Drag to move Nora AI"
             style={{
               padding: '12px 14px',
               background: 'linear-gradient(135deg,#1e1b4b,#312e81)',
@@ -218,9 +330,13 @@ export default function NoraCopilotWidget({ token, user }: NoraCopilotWidgetProp
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: 10,
+              cursor: isDragging ? 'grabbing' : 'grab',
+              userSelect: 'none',
+              touchAction: 'none',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+              <GripVertical size={15} style={{ opacity: 0.6, flexShrink: 0 }} />
               <NoraAvatar status={noraStatus} screenActive={Boolean(screenStream)} size="sm" />
               <div>
                 <p style={{ margin: 0, fontWeight: 900, fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -233,7 +349,7 @@ export default function NoraCopilotWidget({ token, user }: NoraCopilotWidgetProp
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }} onPointerDown={e => e.stopPropagation()}>
               <button
                 type="button"
                 onClick={toggleScreenShare}

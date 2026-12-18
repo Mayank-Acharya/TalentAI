@@ -51,8 +51,6 @@ export default function Interviews({ token }: InterviewsProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [durationMinutes, setDurationMinutes] = useState(30);
-  const [enableNoraAI, setEnableNoraAI] = useState(true);
-  const [noraVoiceStyle, setNoraVoiceStyle] = useState('professional');
   const [interviewLanguage, setInterviewLanguage] = useState('en');
   const [allowCandidateLangChoice, setAllowCandidateLangChoice] = useState(true);
   const [inviteLang, setInviteLang] = useState('en');
@@ -309,7 +307,7 @@ export default function Interviews({ token }: InterviewsProps) {
         headers: { 'Content-Type': 'application/json', ...hdr() },
         body: JSON.stringify({
           title: title.trim(), description: description.trim(), durationMinutes, isTemplate: true,
-          enableNoraAI, noraVoiceStyle, interviewLanguage, allowCandidateLangChoice,
+          enableNoraAI: false, interviewLanguage, allowCandidateLangChoice,
           questions: questions.map(q => ({
             title: q.title || q.text?.slice(0, 60) || 'Question', text: q.text || q.title || '',
             type: q.type || 'HR', difficulty: q.difficulty || 'MEDIUM',
@@ -340,8 +338,6 @@ export default function Interviews({ token }: InterviewsProps) {
   const openEdit = (iv: any) => {
     setEditingId(iv.id); setTitle(iv.title || ''); setDescription(iv.description || '');
     setDurationMinutes(iv.durationMinutes || 30);
-    setEnableNoraAI(iv.enableNoraAI !== false);
-    setNoraVoiceStyle(iv.noraVoiceStyle || 'professional');
     setInterviewLanguage(iv.interviewLanguage || 'en');
     setAllowCandidateLangChoice(iv.allowCandidateLangChoice !== false);
     setQuestions((iv.questions || []).map((q: any) => ({ ...q, _tempId: q.id })));
@@ -350,7 +346,7 @@ export default function Interviews({ token }: InterviewsProps) {
 
   const closeModal = () => {
     setShowModal(false); setEditingId(null); setTitle(''); setDescription('');
-    setDurationMinutes(30); setEnableNoraAI(true); setNoraVoiceStyle('professional');
+    setDurationMinutes(30);
     setInterviewLanguage('en'); setAllowCandidateLangChoice(true);
     setQuestions([]); setShowBank(false);
     setModalError(''); setLcError(''); setExpandedQ({});
@@ -450,7 +446,6 @@ export default function Interviews({ token }: InterviewsProps) {
                   <div style={{ display: 'flex', flexWrap: 'wrap' as any, gap: 5 }}>
                     <Badge color="#2563eb">{iv.durationMinutes}m</Badge>
                     <Badge color="#10b981">{qc} Q{qc !== 1 ? 's' : ''}</Badge>
-                    {iv.enableNoraAI !== false && <Badge color="#7c3aed">✦ Nora AI</Badge>}
                     {(() => {
                       const lc = UI_LANGUAGES.find(l => l.code === (iv.interviewLanguage || 'en')) || UI_LANGUAGES[0];
                       return <Badge color="#0891b2">{lc.flag} {lc.name}</Badge>;
@@ -757,20 +752,14 @@ export default function Interviews({ token }: InterviewsProps) {
               </div>
               <div><Label>Description (optional)</Label><FieldInput value={description} onChange={setDescription} placeholder="Role context for recruiters..." /></div>
 
-              {/* Nora AI & International Language Configuration */}
-              <div style={s({ background: 'rgba(79,70,229,0.06)', border: '1px solid rgba(79,70,229,0.2)', borderRadius: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 })}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Sparkles size={15} color="#4f46e5" />
-                    <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-primary)' }}>Nora AI Voice Interviewer &amp; International Language</span>
-                  </div>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', color: enableNoraAI ? '#10b981' : 'var(--text-secondary)' }}>
-                    <input type="checkbox" checked={enableNoraAI} onChange={e => setEnableNoraAI(e.target.checked)} />
-                    Enable Live Nora AI
-                  </label>
+              {/* Assessment International Language Configuration */}
+              <div style={s({ background: 'rgba(37,99,235,0.05)', border: '1px solid rgba(37,99,235,0.18)', borderRadius: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 })}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Sparkles size={15} color="#2563eb" />
+                  <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-primary)' }}>Assessment Language Options</span>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, alignItems: 'end' }}>
                   <div>
                     <Label>Default Language</Label>
                     <div data-no-translate="true">
@@ -781,16 +770,8 @@ export default function Interviews({ token }: InterviewsProps) {
                       </FieldSelect>
                     </div>
                   </div>
-                  <div>
-                    <Label>Nora Voice Persona</Label>
-                    <FieldSelect value={noraVoiceStyle} onChange={(v: string) => setNoraVoiceStyle(v)} style={{ width: '100%' }} disabled={!enableNoraAI}>
-                      <option value="professional">Professional &amp; Crisp</option>
-                      <option value="friendly">Friendly &amp; Supportive</option>
-                      <option value="strict">Senior FAANG Bar</option>
-                    </FieldSelect>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: 6 }}>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer', color: 'var(--text-secondary)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', paddingBottom: 8 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', color: 'var(--text-secondary)' }}>
                       <input type="checkbox" checked={allowCandidateLangChoice} onChange={e => setAllowCandidateLangChoice(e.target.checked)} />
                       Allow candidate to switch language
                     </label>
@@ -849,27 +830,41 @@ export default function Interviews({ token }: InterviewsProps) {
                       <div
                         onScroll={e => {
                           const el = e.currentTarget;
-                          if (el.scrollTop + el.clientHeight >= el.scrollHeight - 40 && lcVisibleCount < filteredLC.length) {
-                            setLcVisibleCount(prev => Math.min(filteredLC.length, prev + 80));
+                          if (el.scrollTop + el.clientHeight >= el.scrollHeight - 160 && lcVisibleCount < filteredLC.length) {
+                            setLcVisibleCount(prev => Math.min(filteredLC.length, prev + 100));
                           }
                         }}
                         style={s({ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 280, overflowY: 'auto', paddingRight: 4 })}
                       >
                         {lcLoading ? <p style={{ textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', padding: '20px 0' }}>Loading all 3,181 LeetCode problems...</p>
                           : filteredLC.length === 0 ? <p style={{ textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', padding: '20px 0' }}>No matching problems found</p>
-                          : filteredLC.slice(0, lcVisibleCount).map(p => {
-                            const pid = parseInt(p.questionFrontendId || p.id || '0');
-                            const added = questions.some(q => (pid > 0 && q.leetcodeId === pid) || (p.titleSlug && q.leetcodeSlug === p.titleSlug));
-                            const dc = DIFF_COLOR[(p.difficulty || '').toUpperCase()] || '#94a3b8';
-                            return (
-                              <div key={p.questionFrontendId || p.titleSlug || p.id} style={s({ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)' })}>
-                                <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#2563eb', minWidth: 42, flexShrink: 0 }}>#{p.questionFrontendId || p.id}</span>
-                                <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as any }}>{p.title}</span>
-                                <span style={{ fontSize: '0.65rem', fontWeight: 800, color: dc, flexShrink: 0 }}>{p.difficulty}</span>
-                                <button onClick={() => addLC(p)} disabled={added} style={s({ padding: '3px 10px', borderRadius: 6, border: 'none', background: added ? 'var(--border)' : '#2563eb', color: '#fff', fontSize: '0.7rem', fontWeight: 700, cursor: added ? 'default' : 'pointer', flexShrink: 0 })}>{added ? 'Added' : '+ Add'}</button>
-                              </div>
-                            );
-                          })}
+                          : (
+                            <>
+                              {filteredLC.slice(0, lcVisibleCount).map(p => {
+                                const pid = parseInt(p.questionFrontendId || p.id || '0');
+                                const added = questions.some(q => (pid > 0 && q.leetcodeId === pid) || (p.titleSlug && q.leetcodeSlug === p.titleSlug));
+                                const dc = DIFF_COLOR[(p.difficulty || '').toUpperCase()] || '#94a3b8';
+                                return (
+                                  <div key={p.questionFrontendId || p.titleSlug || p.id} style={s({ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)' })}>
+                                    <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#2563eb', minWidth: 42, flexShrink: 0 }}>#{p.questionFrontendId || p.id}</span>
+                                    <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as any }}>{p.title}</span>
+                                    <span style={{ fontSize: '0.65rem', fontWeight: 800, color: dc, flexShrink: 0 }}>{p.difficulty}</span>
+                                    <button onClick={() => addLC(p)} disabled={added} style={s({ padding: '3px 10px', borderRadius: 6, border: 'none', background: added ? 'var(--border)' : '#2563eb', color: '#fff', fontSize: '0.7rem', fontWeight: 700, cursor: added ? 'default' : 'pointer', flexShrink: 0 })}>{added ? 'Added' : '+ Add'}</button>
+                                  </div>
+                                );
+                              })}
+                              {lcVisibleCount < filteredLC.length && (
+                                <div style={{ display: 'flex', justifyContent: 'center', gap: 8, padding: '8px 0 4px' }}>
+                                  <button type="button" onClick={() => setLcVisibleCount(prev => Math.min(filteredLC.length, prev + 100))} style={s({ padding: '6px 14px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer' })}>
+                                    Load Next 100 ({(filteredLC.length - lcVisibleCount).toLocaleString()} more)
+                                  </button>
+                                  <button type="button" onClick={() => setLcVisibleCount(filteredLC.length)} style={s({ padding: '6px 14px', borderRadius: 8, border: 'none', background: '#2563eb', color: '#fff', fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer' })}>
+                                    Show All {filteredLC.length.toLocaleString()}
+                                  </button>
+                                </div>
+                              )}
+                            </>
+                          )}
                       </div>
                       {filteredLC.length > 0 && !lcLoading && (
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' as any, gap: 8 }}>
