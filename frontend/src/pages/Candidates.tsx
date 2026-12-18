@@ -5,10 +5,11 @@ import {
   TrendingUp, Sliders, CheckCircle, Copy, AlertTriangle,
   Play, X, BarChart3, Code2, Clock, Zap, Brain,
   CheckCircle2, XCircle, AlertCircle, ChevronDown, ChevronUp, Loader2,
-  Target, PercentSquare, Hash, Search, Share2, Trash2, Eye, Sparkles, Globe
+  Target, PercentSquare, Hash, Search, Share2, Trash2, Eye, Sparkles, Globe, Download
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import ActionDialog, { ActionDialogState, INITIAL_DIALOG_STATE } from '../components/ActionDialog';
+import { exportCandidateReportPdf, openHtmlReportInNewTab } from '../utils/pdfExport';
 
 interface CandidatesProps { token: string; user?: any; }
 
@@ -185,14 +186,9 @@ const PIPELINE_COLS = [
   { id: 'HIRED',                label: 'Hired',        c: '#0891b2' },
 ];
 
-/* PDF Report Generator */
-const downloadCandidatePDF = (candidate: any, autoPrint = false, onPopupBlocked?: () => void) => {
+/* Interactive Separate-Tab Report Viewer */
+const viewCandidateReportTab = (candidate: any, onPopupBlocked?: () => void) => {
   if (!candidate) return;
-  const printWindow = window.open('', '_blank', 'width=900,height=1000');
-  if (!printWindow) {
-    onPopupBlocked?.();
-    return;
-  }
 
   const metrics = getMetrics(candidate.sessions || []);
   const elig = eligibilityLabel(metrics.pct, metrics.avgScore);
@@ -284,7 +280,7 @@ const downloadCandidatePDF = (candidate: any, autoPrint = false, onPopupBlocked?
         </div>
         <div style="display:flex; align-items:center; gap:8px;">
           <button class="btn-action btn-print" onclick="window.print()">
-            🖨️ Save as PDF / Print
+            🖨️ Print Report
           </button>
           <button class="btn-action btn-download" onclick="downloadReportHTML()">
             💾 Download HTML
@@ -428,14 +424,20 @@ const downloadCandidatePDF = (candidate: any, autoPrint = false, onPopupBlocked?
           a.download = '${(candidate.name || "Candidate").replace(/[^a-zA-Z0-9]/g, "_")}_TalentAI_Report.html';
           a.click();
         }
-        ${autoPrint ? 'window.onload = function() { setTimeout(function() { window.print(); }, 400); };' : ''}
       </script>
     </body>
     </html>
   `;
 
-  printWindow.document.write(html);
-  printWindow.document.close();
+  openHtmlReportInNewTab(html, onPopupBlocked);
+};
+
+/* Direct .pdf File Downloader */
+const downloadCandidatePdfDirect = (candidate: any) => {
+  if (!candidate) return;
+  const metrics = getMetrics(candidate.sessions || []);
+  const elig = eligibilityLabel(metrics.pct, metrics.avgScore);
+  exportCandidateReportPdf(candidate, metrics, elig.label, stripHtml);
 };
 
 export default function Candidates({ token, user }: CandidatesProps) {
@@ -1268,7 +1270,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
                                     const res = await fetch(`/api/candidates/${candidateId}`, { headers: { Authorization: `Bearer ${token}` } });
                                     const data = await res.json();
                                     if (res.ok && data.candidate) {
-                                      downloadCandidatePDF(data.candidate, false, () => showNotice('Popup Blocked', 'Please allow popups in your browser to view the interactive evaluation report.', 'warning'));
+                                      viewCandidateReportTab(data.candidate, () => showNotice('Popup Blocked', 'Please allow popups in your browser to open the evaluation report in a separate tab.', 'warning'));
                                     } else {
                                       showNotice('Report Unavailable', data?.error || 'Could not load evaluation report.', 'danger');
                                     }
@@ -1281,7 +1283,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
                                   background: 'rgba(37,99,235,0.08)', border: '1px solid rgba(37,99,235,0.25)',
                                   color: '#2563eb', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4,
                                 }}
-                                title="View Interactive Report in New Tab"
+                                title="Open Report in Separate Tab"
                               >
                                 <Eye style={{ width: 11, height: 11 }} /> View
                               </button>
@@ -1292,7 +1294,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
                                     const res = await fetch(`/api/candidates/${candidateId}`, { headers: { Authorization: `Bearer ${token}` } });
                                     const data = await res.json();
                                     if (res.ok && data.candidate) {
-                                      downloadCandidatePDF(data.candidate, true, () => showNotice('Popup Blocked', 'Please allow popups in your browser to download the PDF evaluation report.', 'warning'));
+                                      downloadCandidatePdfDirect(data.candidate);
                                     } else {
                                       showNotice('PDF Unavailable', data?.error || 'Could not load PDF report.', 'danger');
                                     }
@@ -1305,9 +1307,9 @@ export default function Candidates({ token, user }: CandidatesProps) {
                                   background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.25)',
                                   color: '#16a34a', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4,
                                 }}
-                                title="Save as PDF or Print"
+                                title="Download PDF Report"
                               >
-                                <FileText style={{ width: 11, height: 11 }} /> PDF
+                                <Download style={{ width: 11, height: 11 }} /> Download PDF
                               </button>
                               {!isStudent && (
                                 <button
@@ -1889,7 +1891,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
                 </button>
                 <button
                   disabled={!candidateDetail}
-                  onClick={() => downloadCandidatePDF(candidateDetail, false, () => showNotice('Popup Blocked', 'Please allow popups in your browser to view the interactive evaluation report.', 'warning'))}
+                  onClick={() => viewCandidateReportTab(candidateDetail, () => showNotice('Popup Blocked', 'Please allow popups in your browser to open the report in a separate tab.', 'warning'))}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 6,
                     padding: '7px 14px', borderRadius: 9,
@@ -1898,13 +1900,13 @@ export default function Candidates({ token, user }: CandidatesProps) {
                     color: 'var(--brand)', fontSize: '0.78rem', fontWeight: 800,
                     cursor: candidateDetail ? 'pointer' : 'not-allowed', opacity: candidateDetail ? 1 : 0.5, whiteSpace: 'nowrap',
                   }}
-                  title="View Report in New Tab"
+                  title="Open Report in Separate Tab"
                 >
                   <Eye style={{ width: 14, height: 14 }} /> View Report
                 </button>
                 <button
                   disabled={!candidateDetail}
-                  onClick={() => downloadCandidatePDF(candidateDetail, true, () => showNotice('Popup Blocked', 'Please allow popups in your browser to download the PDF evaluation report.', 'warning'))}
+                  onClick={() => downloadCandidatePdfDirect(candidateDetail)}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 6,
                     padding: '7px 14px', borderRadius: 9, border: 'none',
@@ -1913,9 +1915,9 @@ export default function Candidates({ token, user }: CandidatesProps) {
                     cursor: candidateDetail ? 'pointer' : 'not-allowed', opacity: candidateDetail ? 1 : 0.5, boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
                     whiteSpace: 'nowrap',
                   }}
-                  title="Save as PDF or Print"
+                  title="Download PDF Report"
                 >
-                  <FileText style={{ width: 14, height: 14 }} /> Save as PDF
+                  <Download style={{ width: 14, height: 14 }} /> Download PDF
                 </button>
                 <button onClick={() => { setSelectedCandidate(null); setCandidateDetail(null); }}
                   style={{

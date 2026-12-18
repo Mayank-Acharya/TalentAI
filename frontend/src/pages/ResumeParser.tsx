@@ -8,6 +8,7 @@ import {
   TrendingUp, ArrowRight, Printer, Eye
 } from 'lucide-react';
 import ActionDialog, { ActionDialogState, INITIAL_DIALOG_STATE } from '../components/ActionDialog';
+import { exportResumeAtsPdf, openHtmlReportInNewTab } from '../utils/pdfExport';
 
 interface ResumeParserProps {
   token: string;
@@ -182,15 +183,14 @@ export default function ResumeParser({ token }: ResumeParserProps) {
     }
   };
 
-  // Generate & Download Professional PDF Report
-  const handleDownloadPDF = (autoPrint = false) => {
+  // Open Interactive Report in Separate Tab & Direct Download PDF
+  const handleDirectDownloadPDF = () => {
     if (!parsedResult || !atsBreakdown) return;
+    exportResumeAtsPdf(parsedResult, atsBreakdown, atsScore ?? 0, jobTitle);
+  };
 
-    const printWindow = window.open('', '_blank', 'width=950,height=1050');
-    if (!printWindow) {
-      setDialog({ open: true, mode: 'notice', tone: 'warning', title: 'Popup Blocked', message: 'Please allow popups in your browser to export the candidate evaluation PDF report.' });
-      return;
-    }
+  const handleViewReportTab = () => {
+    if (!parsedResult || !atsBreakdown) return;
 
     const skillsList = parsedResult.skills || [];
     const matchedKws = atsBreakdown.matchedKeywords || [];
@@ -265,7 +265,7 @@ export default function ResumeParser({ token }: ResumeParserProps) {
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
             <button class="btn-action btn-print" onclick="window.print()">
-              🖨️ Save as PDF / Print
+              🖨️ Print Report
             </button>
             <button class="btn-action btn-download" onclick="downloadReportHTML()">
               💾 Download HTML
@@ -372,14 +372,14 @@ export default function ResumeParser({ token }: ResumeParserProps) {
             a.download = '${(parsedResult.name || "Candidate").replace(/[^a-zA-Z0-9]/g, "_")}_ATS_Dossier.html';
             a.click();
           }
-          ${autoPrint ? 'window.onload = function() { setTimeout(function() { window.print(); }, 400); };' : ''}
         </script>
       </body>
       </html>
     `;
 
-    printWindow.document.write(htmlContent);
-    printWindow.document.close();
+    openHtmlReportInNewTab(htmlContent, () =>
+      setDialog({ open: true, mode: 'notice', tone: 'warning', title: 'Popup Blocked', message: 'Please allow popups in your browser to open the ATS report in a separate tab.' })
+    );
   };
 
   const handleCopySummary = () => {
@@ -730,20 +730,20 @@ export default function ResumeParser({ token }: ResumeParserProps) {
                       {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
                       {copied ? 'Copied' : 'Copy'}
                     </button>
-                    {/* VIEW REPORT & SAVE AS PDF */}
+                    {/* VIEW REPORT IN TAB & DOWNLOAD PDF */}
                     <button 
-                      onClick={() => handleDownloadPDF(false)}
+                      onClick={handleViewReportTab}
                       className="px-3.5 py-1.5 bg-indigo-600/10 hover:bg-indigo-600/20 text-indigo-600 border border-indigo-500/30 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer"
-                      title="View Report in New Tab"
+                      title="Open Report in Separate Tab"
                     >
                       <Eye className="w-3.5 h-3.5" /> View Report
                     </button>
                     <button 
-                      onClick={() => handleDownloadPDF(true)}
-                      className="px-3.5 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-black rounded-lg flex items-center gap-1.5 shadow-md shadow-purple-600/25 transition-all"
-                      title="Save as PDF or Print"
+                      onClick={handleDirectDownloadPDF}
+                      className="px-3.5 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-black rounded-lg flex items-center gap-1.5 shadow-md shadow-purple-600/25 transition-all cursor-pointer"
+                      title="Download PDF Report"
                     >
-                      <Download className="w-3.5 h-3.5" /> Save as PDF
+                      <Download className="w-3.5 h-3.5" /> Download PDF
                     </button>
                   </div>
                 </div>
