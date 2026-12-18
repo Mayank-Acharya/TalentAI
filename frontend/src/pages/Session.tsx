@@ -1,14 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Editor from '@monaco-editor/react';
 import {
-  Brain, CheckCircle, ShieldAlert, Play, Square, AlertTriangle,
-  ArrowRight, Sparkles, Terminal, ChevronRight, Clock, Zap, Check, X,
-  FileCode, Layers, RefreshCw, ArrowLeft, CheckCircle2, ChevronLeft,
-  Mic, MicOff, Volume2, VolumeX, Globe, Send, MessageSquare, Monitor, MonitorOff, Eye
+  Brain, CheckCircle, ShieldAlert, AlertTriangle,
+  ArrowRight, Sparkles, Terminal, ChevronRight, Clock,
+  FileCode, RefreshCw, CheckCircle2, ChevronLeft, Globe
 } from 'lucide-react';
 import { useI18n, UI_LANGUAGES, translateStructuredProblemAPI } from '../i18n/I18nContext';
-import NoraAvatar from '../components/NoraAvatar';
-import { speakNoraFemale, captureVideoFrameBase64 } from '../utils/noraMedia';
 
 const DIFF_STYLE: Record<string, { color: string; bg: string; border: string }> = {
   EASY: { color: '#16a34a', bg: 'rgba(22,163,74,0.1)', border: 'rgba(22,163,74,0.3)' },
@@ -135,7 +132,7 @@ export default function Session({ token: propToken }: SessionProps) {
   const [submittingAnswer, setSubmittingAnswer] = useState(false);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
 
-  // Nora AI & Multilingual Session States
+  // Multilingual Session States
   const [translatedMap, setTranslatedMap] = useState<Record<string, { title?: string; text?: string }>>({});
   const [translatedStruct, setTranslatedStruct] = useState<{
     qId: string;
@@ -146,121 +143,7 @@ export default function Session({ token: propToken }: SessionProps) {
     constraints?: string[];
   } | null>(null);
   const [translatingLang, setTranslatingLang] = useState(false);
-  const [noraMessages, setNoraMessages] = useState<Array<{ role: 'nora' | 'candidate'; text: string; questionId?: string }>>([]);
-  const [noraStatus, setNoraStatus] = useState<'IDLE' | 'SPEAKING' | 'LISTENING' | 'THINKING'>('IDLE');
-  const [noraMuted, setNoraMuted] = useState(false);
-  const [noraInput, setNoraInput] = useState('');
-  const [noraExpanded, setNoraExpanded] = useState(true);
-  const [greetedQuestions, setGreetedQuestions] = useState<Record<string, boolean>>({});
-  const [noraScreenStream, setNoraScreenStream] = useState<MediaStream | null>(null);
-  const noraScreenVideoRef = useRef<HTMLVideoElement>(null);
-  const recognitionRef = useRef<any>(null);
-  const noraScrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (noraScreenVideoRef.current && noraScreenStream) {
-      noraScreenVideoRef.current.srcObject = noraScreenStream;
-    }
-  }, [noraScreenStream, noraExpanded]);
-
-  const toggleNoraScreenShare = async () => {
-    if (noraScreenStream) {
-      noraScreenStream.getTracks().forEach(tr => tr.stop());
-      setNoraScreenStream(null);
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-      stream.getVideoTracks()[0]?.addEventListener('ended', () => setNoraScreenStream(null));
-      setNoraScreenStream(stream);
-    } catch {}
-  };
-
-  const speakWithNora = async (text: string, localeOverride?: string) => {
-    await speakNoraFemale({
-      text,
-      lang,
-      speechLocale: localeOverride || langConfig.speechLocale || 'en-US',
-      muted: noraMuted,
-      ttsEndpoint: `/api/nora/session/${token}/tts`,
-      onStart: () => setNoraStatus('SPEAKING'),
-      onEnd: () => setNoraStatus('IDLE'),
-    });
-  };
-
-  const triggerNoraTurn = async (messageText: string, isOpening = false, qOverride?: any) => {
-    const q = qOverride || session?.interview?.questions?.[currentIdx];
-    if (!q || session?.interview?.enableNoraAI === false) return;
-    if (!isOpening && !messageText.trim()) return;
-
-    if (!isOpening) {
-      setNoraMessages(prev => [...prev, { role: 'candidate', text: messageText.trim(), questionId: q.id }]);
-    }
-    setNoraStatus('THINKING');
-    const screenImageBase64 = (!isOpening && noraScreenStream) ? captureVideoFrameBase64(noraScreenVideoRef.current) : undefined;
-
-    try {
-      const res = await fetch(`/api/nora/session/${token}/turn`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          questionId: q.id,
-          candidateMessage: messageText.trim(),
-          codeContent,
-          language: lang,
-          isOpening,
-          screenImageBase64,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.reply) {
-        setNoraMessages(prev => [...prev, { role: 'nora', text: data.reply, questionId: q.id }]);
-        await speakWithNora(data.reply, data.speechLocale);
-      } else {
-        setNoraStatus('IDLE');
-      }
-    } catch {
-      setNoraStatus('IDLE');
-    }
-  };
-
-  const toggleNoraMic = () => {
-    if (noraStatus === 'LISTENING' && recognitionRef.current) {
-      try { recognitionRef.current.stop(); } catch {}
-      setNoraStatus('IDLE');
-      return;
-    }
-
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      alert('Voice recognition requires Chrome/Edge. You can still type directly to Nora AI below!');
-      return;
-    }
-
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-
-    const rec = new SpeechRec();
-    rec.lang = langConfig.speechLocale || 'en-US';
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    rec.onstart = () => setNoraStatus('LISTENING');
-    rec.onresult = (event: any) => {
-      const spoken = event.results?.[0]?.[0]?.transcript || '';
-      if (spoken.trim()) {
-        triggerNoraTurn(spoken.trim(), false);
-      } else {
-        setNoraStatus('IDLE');
-      }
-    };
-    rec.onerror = () => setNoraStatus('IDLE');
-    rec.onend = () => {
-      setNoraStatus(prev => (prev === 'LISTENING' ? 'IDLE' : prev));
-    };
-    recognitionRef.current = rec;
-    rec.start();
-  };
+  const detailCacheRef = useRef<Record<string, any>>({});
 
   const handleSessionLanguageChange = async (newLang: string) => {
     setLang(newLang);
@@ -285,12 +168,6 @@ export default function Session({ token: propToken }: SessionProps) {
       setTranslatingLang(false);
     }
   };
-
-  useEffect(() => {
-    if (noraScrollRef.current) {
-      noraScrollRef.current.scrollTop = noraScrollRef.current.scrollHeight;
-    }
-  }, [noraMessages]);
 
   const themeVars = {
     bg: '#ffffff', bgSecondary: '#f8fafc', bgPanel: '#f1f5f9',
@@ -426,14 +303,14 @@ export default function Session({ token: propToken }: SessionProps) {
     if (!activeStream) return;
     try {
       recordedChunksRef.current = [];
-      let options: MediaRecorderOptions = {};
+      let options: MediaRecorderOptions = { videoBitsPerSecond: 120000, audioBitsPerSecond: 32000 };
       if (typeof MediaRecorder.isTypeSupported === 'function') {
         if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9')) {
-          options = { mimeType: 'video/webm;codecs=vp9' };
+          options = { ...options, mimeType: 'video/webm;codecs=vp9' };
         } else if (MediaRecorder.isTypeSupported('video/webm')) {
-          options = { mimeType: 'video/webm' };
+          options = { ...options, mimeType: 'video/webm' };
         } else if (MediaRecorder.isTypeSupported('video/mp4')) {
-          options = { mimeType: 'video/mp4' };
+          options = { ...options, mimeType: 'video/mp4' };
         }
       }
       const recorder = new MediaRecorder(activeStream, options);
@@ -493,8 +370,12 @@ export default function Session({ token: propToken }: SessionProps) {
 
     setCurrentIdx(idx);
     const q = questions[idx];
-    setTimeLeft(q.timeLimitSeconds);
-    setFetchedDetail(null);
+    setTimeLeft(q.timeLimitSeconds || 900);
+
+    const cleanedTitle = cleanTitle(q.title || '');
+    const slug = q.leetcodeSlug || (q.leetcodeId ? String(q.leetcodeId) : null) || titleToSlug(cleanedTitle || q.title);
+    const cachedDetail = slug ? detailCacheRef.current[slug] : null;
+    setFetchedDetail(cachedDetail || null);
 
     // Check if we have saved answers for this index
     const saved = savedAnswers[idx];
@@ -502,17 +383,26 @@ export default function Session({ token: propToken }: SessionProps) {
       setCodeContent(saved.codeContent);
       setAnswerText(saved.answerText);
       setCodeLanguage(saved.codeLanguage || 'cpp');
+      if (slug && !cachedDetail) {
+        fetch(`/api/leetcode/problem/${slug}`)
+          .then(r => (r.ok ? r.json() : null))
+          .then(detail => {
+            if (detail) {
+              detailCacheRef.current[slug] = detail;
+              setFetchedDetail(detail);
+            }
+          })
+          .catch(() => {});
+      }
     } else {
       setAnswerText('');
-      // Dynamic fetch for LeetCode detail if available
-      const cleanedTitle = cleanTitle(q.title || '');
-      const slug = q.leetcodeSlug || (q.leetcodeId ? String(q.leetcodeId) : null) || titleToSlug(cleanedTitle || q.title);
-      let snippets: any[] = [];
-      if (slug) {
+      let snippets: any[] = cachedDetail?.codeSnippets || [];
+      if (slug && !cachedDetail) {
         try {
           const res = await fetch(`/api/leetcode/problem/${slug}`);
           if (res.ok) {
             const detail = await res.json();
+            detailCacheRef.current[slug] = detail;
             setFetchedDetail(detail);
             if (detail.codeSnippets) snippets = detail.codeSnippets;
           }
@@ -533,11 +423,6 @@ export default function Session({ token: propToken }: SessionProps) {
         return prev - 1;
       });
     }, 1000);
-
-    if (session?.interview?.enableNoraAI !== false && !greetedQuestions[q.id]) {
-      setGreetedQuestions(prev => ({ ...prev, [q.id]: true }));
-      triggerNoraTurn('', true, q);
-    }
   };
 
   // Switch Question Handler (Save current question state before switching)
@@ -567,13 +452,15 @@ export default function Session({ token: propToken }: SessionProps) {
     setCodeContent(cleanSnippet);
   };
 
-  // Save current question answer and proceed or finish
+  // Save current question answer quickly as JSON (no heavy video payload per question)
   const handleSaveCurrentAnswer = async (autoNext = false) => {
+    const q = session?.interview?.questions?.[currentIdx];
+    if (!q) return;
+
     setSubmittingAnswer(true);
     setSaveSuccessNotice(false);
-    const q = session.interview.questions[currentIdx];
 
-    // Save locally
+    // Save locally immediately
     setSavedAnswers(prev => ({
       ...prev,
       [currentIdx]: {
@@ -583,26 +470,29 @@ export default function Session({ token: propToken }: SessionProps) {
       }
     }));
 
-    const formData = new FormData();
-    formData.append('questionId', q.id);
-    formData.append('answerText', answerText);
-    formData.append('codeContent', codeContent);
-    formData.append('codeLanguage', codeLanguage);
-    formData.append('uiLanguage', lang);
-    if (recordedChunksRef.current.length > 0) {
-      const videoBlob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
-      formData.append('video', videoBlob, `session_${token}_q_${q.id}.webm`);
-    }
-
     try {
-      await fetch(`/api/sessions/submit-answer/${token}`, { method: 'POST', body: formData });
+      const res = await fetch(`/api/sessions/submit-answer/${token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          questionId: q.id,
+          answerText,
+          codeContent,
+          codeLanguage,
+          uiLanguage: lang,
+        }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Save failed (${res.status})`);
+      }
       setSaveSuccessNotice(true);
-      setTimeout(() => setSaveSuccessNotice(false), 2500);
+      setTimeout(() => setSaveSuccessNotice(false), 2000);
       if (autoNext && currentIdx + 1 < session.interview.questions.length) {
         loadQuestion(currentIdx + 1);
       }
-    } catch {
-      alert('Failed to save response');
+    } catch (err: any) {
+      alert(err?.message || 'Failed to save response');
     } finally {
       setSubmittingAnswer(false);
     }
@@ -879,7 +769,7 @@ export default function Session({ token: propToken }: SessionProps) {
               <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#2563eb', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{t('session.welcome')}</span>
               <h2 style={{ fontSize: '1.5rem', fontWeight: 900, color: themeVars.text, margin: '4px 0 0' }}>{t('session.systemCheck')}</h2>
               <p style={{ color: themeVars.textMuted, fontSize: '0.85rem', marginTop: 6 }}>
-                Before beginning <strong>{session.interview.title}</strong>, please complete camera &amp; Nora AI language setup.
+                Before beginning <strong>{session.interview.title}</strong>, please complete camera &amp; language setup.
               </p>
             </div>
 
@@ -891,7 +781,7 @@ export default function Session({ token: propToken }: SessionProps) {
                   <div>
                     <p style={{ margin: 0, fontSize: '0.78rem', fontWeight: 800, color: themeVars.text }}>{t('session.selectLang')}</p>
                     <p style={{ margin: 0, fontSize: '0.7rem', color: themeVars.textMuted }}>
-                      {translatingLang ? 'Translating questions & Nora AI...' : 'Nora AI & UI adapt to your selected language'}
+                      {translatingLang ? 'Translating questions...' : 'Questions & UI adapt to your selected language'}
                     </p>
                   </div>
                 </div>
@@ -999,143 +889,6 @@ export default function Session({ token: propToken }: SessionProps) {
                 {displayTitle}
               </h3>
             </div>
-
-            {/* ── NORA AI VISIBLE FEMALE CONVERSATIONAL VOICE INTERVIEWER ── */}
-            {session.interview.enableNoraAI !== false && (
-              <div style={{ borderBottom: `1px solid ${themeVars.border}`, background: 'linear-gradient(135deg, rgba(79,70,229,0.07), rgba(37,99,235,0.04))', flexShrink: 0 }}>
-                <div style={{ padding: '10px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-                    <NoraAvatar status={noraStatus} screenActive={Boolean(noraScreenStream)} size="sm" />
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '0.82rem', fontWeight: 900, color: themeVars.text }}>{t('nora.title')}</span>
-                        <span style={{ fontSize: '0.65rem', fontWeight: 800, padding: '1px 6px', borderRadius: 6, background: 'rgba(99,102,241,0.12)', color: '#4f46e5' }}>
-                          {langConfig.flag} {langConfig.nativeName}
-                        </span>
-                      </div>
-                      <p style={{ margin: '2px 0 0', fontSize: '0.7rem', color: noraStatus === 'LISTENING' ? '#ef4444' : '#4f46e5', fontWeight: 700 }}>
-                        {noraStatus === 'SPEAKING' ? t('nora.speaking') : noraStatus === 'LISTENING' ? t('nora.listening') : noraStatus === 'THINKING' ? t('nora.thinking') : t('nora.ready')}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                    <button
-                      type="button"
-                      onClick={toggleNoraScreenShare}
-                      title={noraScreenStream ? 'Stop sharing screen' : 'Let Nora see your screen'}
-                      style={{
-                        display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 9px', borderRadius: 8,
-                        border: `1px solid ${noraScreenStream ? '#0284c7' : themeVars.border}`,
-                        background: noraScreenStream ? 'rgba(2,132,199,0.12)' : themeVars.bg,
-                        color: noraScreenStream ? '#0284c7' : themeVars.textMuted,
-                        fontSize: '0.7rem', fontWeight: 800, cursor: 'pointer',
-                      }}
-                    >
-                      {noraScreenStream ? <MonitorOff size={13} /> : <Monitor size={13} />}
-                      {noraScreenStream ? 'Sharing' : 'Share Screen'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNoraMuted(m => {
-                          if (!m && typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel();
-                          return !m;
-                        });
-                      }}
-                      title={noraMuted ? 'Unmute Nora AI' : 'Mute Nora AI'}
-                      style={{ padding: 6, borderRadius: 8, border: `1px solid ${themeVars.border}`, background: themeVars.bg, color: themeVars.textMuted, cursor: 'pointer' }}
-                    >
-                      {noraMuted ? <VolumeX size={14} /> : <Volume2 size={14} color="#2563eb" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleNoraMic}
-                      style={{
-                        display: 'inline-flex', alignItems: 'center', gap: 5,
-                        padding: '6px 11px', borderRadius: 8, border: 'none',
-                        background: noraStatus === 'LISTENING' ? '#ef4444' : 'linear-gradient(135deg,#4f46e5,#2563eb)',
-                        color: '#fff', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer',
-                      }}
-                    >
-                      {noraStatus === 'LISTENING' ? <MicOff size={13} /> : <Mic size={13} />}
-                      {noraStatus === 'LISTENING' ? t('nora.stopMic') : t('nora.speakBtn')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setNoraExpanded(e => !e)}
-                      style={{ padding: '4px 8px', borderRadius: 7, border: `1px solid ${themeVars.border}`, background: themeVars.bg, color: themeVars.textMuted, fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer' }}
-                    >
-                      {noraExpanded ? 'Hide' : 'Chat'}
-                    </button>
-                  </div>
-                </div>
-
-                {noraExpanded && (
-                  <div style={{ padding: '0 16px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {noraScreenStream && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, background: 'rgba(2,132,199,0.1)', border: '1px solid rgba(2,132,199,0.25)' }}>
-                        <video ref={noraScreenVideoRef} autoPlay playsInline muted style={{ width: 52, height: 32, objectFit: 'cover', borderRadius: 5, background: '#000' }} />
-                        <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#0284c7', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <Eye size={12} /> Nora can see your shared screen
-                        </span>
-                      </div>
-                    )}
-                    <div ref={noraScrollRef} style={{ maxHeight: 135, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 10, background: themeVars.bg, border: `1px solid ${themeVars.border}` }}>
-                      {noraMessages.length === 0 ? (
-                        <p style={{ margin: 0, fontSize: '0.75rem', color: themeVars.textMuted }}>
-                          Nora AI is ready to discuss your approach, analyze your code, and ask follow-up questions in {langConfig.nativeName}.
-                        </p>
-                      ) : (
-                        noraMessages.map((m, idx) => (
-                          <div key={idx} style={{
-                            alignSelf: m.role === 'nora' ? 'flex-start' : 'flex-end',
-                            maxWidth: '88%',
-                            padding: '6px 10px',
-                            borderRadius: 9,
-                            background: m.role === 'nora' ? 'rgba(79,70,229,0.1)' : '#2563eb',
-                            color: m.role === 'nora' ? themeVars.text : '#fff',
-                            fontSize: '0.76rem',
-                            lineHeight: 1.45,
-                          }}>
-                            <strong style={{ fontSize: '0.66rem', display: 'block', opacity: 0.75, marginBottom: 2 }}>
-                              {m.role === 'nora' ? '✦ Nora AI' : 'You'}
-                            </strong>
-                            {m.text}
-                          </div>
-                        ))
-                      )}
-                    </div>
-
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!noraInput.trim()) return;
-                        const txt = noraInput.trim();
-                        setNoraInput('');
-                        triggerNoraTurn(txt, false);
-                      }}
-                      style={{ display: 'flex', gap: 6 }}
-                    >
-                      <input
-                        type="text"
-                        value={noraInput}
-                        onChange={e => setNoraInput(e.target.value)}
-                        placeholder={t('nora.askHint') + '...'}
-                        style={{ flex: 1, padding: '6px 10px', borderRadius: 8, border: `1px solid ${themeVars.border}`, background: themeVars.bg, color: themeVars.text, fontSize: '0.76rem', outline: 'none' }}
-                      />
-                      <button
-                        type="submit"
-                        disabled={noraStatus === 'THINKING' || !noraInput.trim()}
-                        style={{ padding: '6px 12px', borderRadius: 8, border: 'none', background: '#2563eb', color: '#fff', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}
-                      >
-                        <Send size={12} />
-                      </button>
-                    </form>
-                  </div>
-                )}
-              </div>
-            )}
 
             {/* Scrollable Problem Body with Full LeetCode Statement */}
             <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 20 }}>

@@ -109,11 +109,25 @@ router.post('/start/:token', async (req, res) => {
   }
 });
 
-// 3. Submit answer (supports multipart upload for webcam video recording)
-router.post('/submit-answer/:token', upload.single('video'), async (req, res) => {
+function safeParseJson(val: any) {
+  if (!val) return undefined;
+  if (typeof val !== 'string') return val;
+  try { return JSON.parse(val); } catch { return undefined; }
+}
+
+const optionalVideoUpload = (req: any, res: any, next: any) => {
+  if (req.is('multipart/form-data')) {
+    return upload.single('video')(req, res, next);
+  }
+  return next();
+};
+
+// 3. Submit answer (fast JSON or multipart upload; saves immediately and runs AI scoring cleanly)
+router.post('/submit-answer/:token', optionalVideoUpload, async (req, res) => {
   const { token } = req.params;
-  const { questionId, answerText, codeContent, codeLanguage, uiLanguage } = req.body;
+  const { questionId, answerText, codeContent, codeLanguage, uiLanguage } = req.body || {};
   const videoFile = req.file;
+  const waitSync = req.query.sync === 'true';
 
   if (!questionId) {
     return res.status(400).json({ error: 'Question ID is required' });
@@ -129,7 +143,6 @@ router.post('/submit-answer/:token', upload.single('video'), async (req, res) =>
       return res.status(400).json({ error: 'Interview session must be in progress' });
     }
 
-    // Find the question to get rubrics & text
     const question = await prisma.question.findUnique({
       where: { id: questionId },
     });
@@ -138,67 +151,84 @@ router.post('/submit-answer/:token', upload.single('video'), async (req, res) =>
       return res.status(404).json({ error: 'Question not found' });
     }
 
-    // Create or update answer
-    const videoPath = videoFile ? videoFile.path.replace(/\\/g, '/') : null;
+    const videoPath = videoFile ? videoFile.path.replace(/\\/g, '/') : undefined;
+    const promptText = answerText || '';
 
-    // Call AI Evaluation
-    const promptText = answerText || (videoFile ? 'Simulated video transcription: Candidates explained the concept of OOP and APIs.' : '');
-    const aiEvaluation = await evaluateAnswer({
-      questionTitle: question.title || undefined,
-      questionText: question.text,
-      questionType: question.type,
-      answerText: promptText,
-      codeContent: codeContent || undefined,
-      language: codeLanguage || undefined,
-      uiLanguage: uiLanguage || session.candidateLanguage || undefined,
-      optimalTime: (question as any).optimalTime || undefined,
-      optimalSpace: (question as any).optimalSpace || undefined,
-      optimalApproach: (question as any).optimalApproach || undefined,
-      examples: (question as any).examples ? (typeof (question as any).examples === 'string' ? JSON.parse((question as any).examples) : (question as any).examples) : undefined,
-      constraints: (question as any).constraints ? (typeof (question as any).constraints === 'string' ? JSON.parse((question as any).constraints) : (question as any).constraints) : undefined,
+    // Upsert Answer immediately in DB (<50ms) so saving any question is instant & preserves existing videoPath
+    const existing = await prisma.answer.findFirst({
+      where: { sessionId: session.id, questionId },
     });
 
-    // Write to DB inside transaction
-    const answer = await prisma.$transaction(async (tx) => {
-      // Delete old answer for this question and session if candidate retried
-      const existing = await tx.answer.findFirst({
-        where: { sessionId: session.id, questionId },
-      });
+    const answer = existing
+      ? await prisma.answer.update({
+          where: { id: existing.id },
+          data: {
+            answerText: promptText,
+            codeContent,
+            ...(videoPath ? { videoPath } : {}),
+          },
+        })
+      : await prisma.answer.create({
+          data: {
+            sessionId: session.id,
+            questionId,
+            videoPath: videoPath || null,
+            answerText: promptText,
+            codeContent,
+          },
+        });
 
-      if (existing) {
-        await tx.answer.delete({ where: { id: existing.id } });
+    const runEvaluationAndSave = async () => {
+      try {
+        const aiEvaluation = await evaluateAnswer({
+          questionTitle: question.title || undefined,
+          questionText: question.text,
+          questionType: question.type,
+          answerText: promptText || (videoPath ? 'Candidate submitted video explanation.' : ''),
+          codeContent: codeContent || undefined,
+          language: codeLanguage || undefined,
+          uiLanguage: uiLanguage || session.candidateLanguage || undefined,
+          optimalTime: (question as any).optimalTime || undefined,
+          optimalSpace: (question as any).optimalSpace || undefined,
+          optimalApproach: (question as any).optimalApproach || undefined,
+          examples: safeParseJson((question as any).examples),
+          constraints: safeParseJson((question as any).constraints),
+        });
+
+        await prisma.evaluation.upsert({
+          where: { answerId: answer.id },
+          create: {
+            answerId: answer.id,
+            score: aiEvaluation.score,
+            feedback: aiEvaluation.feedback,
+            strengths: aiEvaluation.strengths,
+            weaknesses: aiEvaluation.weaknesses,
+            improvements: aiEvaluation.improvements,
+          },
+          update: {
+            score: aiEvaluation.score,
+            feedback: aiEvaluation.feedback,
+            strengths: aiEvaluation.strengths,
+            weaknesses: aiEvaluation.weaknesses,
+            improvements: aiEvaluation.improvements,
+            evaluatedAt: new Date(),
+          },
+        });
+        return aiEvaluation;
+      } catch (evalErr) {
+        console.error('Background AI evaluation error:', evalErr);
+        return null;
       }
+    };
 
-      const newAns = await tx.answer.create({
-        data: {
-          sessionId: session.id,
-          questionId,
-          videoPath,
-          answerText: promptText,
-          codeContent,
-        },
-      });
+    if (waitSync) {
+      const evaluation = await runEvaluationAndSave();
+      return res.json({ success: true, answer, evaluation });
+    }
 
-      // Write evaluation
-      await tx.evaluation.create({
-        data: {
-          answerId: newAns.id,
-          score: aiEvaluation.score,
-          feedback: aiEvaluation.feedback,
-          strengths: aiEvaluation.strengths,
-          weaknesses: aiEvaluation.weaknesses,
-          improvements: aiEvaluation.improvements,
-        },
-      });
-
-      return newAns;
-    });
-
-    return res.json({
-      success: true,
-      answer,
-      evaluation: aiEvaluation,
-    });
+    // Respond immediately so Next Question / Save Solution feels instant; evaluate in background
+    void runEvaluationAndSave();
+    return res.json({ success: true, answer });
   } catch (error) {
     console.error('Submit answer error:', error);
     return res.status(500).json({ error: 'Internal server error' });
