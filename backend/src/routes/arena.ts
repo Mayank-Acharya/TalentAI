@@ -18,6 +18,9 @@ const router = Router();
 
 export type ArenaMode = 'EASY' | 'MEDIUM' | 'HARD' | 'BLINDFOLD';
 
+// Short-lived cache + fast timeout so matchmaking never hangs waiting on external LeetCode GraphQL
+const arenaProblemDetailCache = new Map<string, any>();
+
 // Helper to pick a non-repeating rich question from LeetCode catalog based on selected Arena level
 async function pickUnusedQuestion(userA: string, userB: string, mode: ArenaMode = 'MEDIUM') {
   try {
@@ -42,7 +45,6 @@ async function pickUnusedQuestion(userA: string, userB: string, mode: ArenaMode 
     } else if (mode === 'HARD') {
       targetPool = catalog.filter(q => (q.difficulty || '').toUpperCase() === 'HARD');
     } else if (mode === 'BLINDFOLD') {
-      // Blindfold Arena: Any level question can come (Easy, Medium, or Hard)!
       targetPool = catalog;
     }
 
@@ -71,12 +73,21 @@ async function pickUnusedQuestion(userA: string, userB: string, mode: ArenaMode 
     const enriched = enrichProblem(p);
     const slug = p.titleSlug || p.slug || titleToSlug(p.title);
     if (slug) {
-      try {
-        const liveDetails = await fetchProblemDetails(slug);
-        if (liveDetails && liveDetails.text && liveDetails.text.length > 40) {
-          enriched.text = liveDetails.text;
-        }
-      } catch {}
+      const cached = arenaProblemDetailCache.get(slug);
+      if (cached?.text && cached.text.length > 40) {
+        enriched.text = cached.text;
+      } else {
+        try {
+          const liveDetails = await Promise.race([
+            fetchProblemDetails(slug),
+            new Promise<null>(resolve => setTimeout(() => resolve(null), 1200)),
+          ]);
+          if (liveDetails && liveDetails.text && liveDetails.text.length > 40) {
+            arenaProblemDetailCache.set(slug, liveDetails);
+            enriched.text = liveDetails.text;
+          }
+        } catch {}
+      }
     }
 
     const cleanTitle = (enriched.title || p.title || p.name || 'Problem')
@@ -551,6 +562,36 @@ const CODING_QUESTIONS = [
   }
 ];
 
+async function createMatchedArenaChallenge(userA: string, userB: string, mode: ArenaMode) {
+  const q: any = await pickUnusedQuestion(userA, userB, mode);
+  const questionPayload = JSON.stringify({
+    text: q.text,
+    examples: q.examples,
+    constraints: q.constraints,
+    inputFormat: q.inputFormat,
+    outputFormat: q.outputFormat,
+    optimalTime: q.optimalTime || 'O(N)',
+    optimalSpace: q.optimalSpace || 'O(1)',
+    optimalApproach: q.optimalApproach || 'Optimal Greedy / Two Pointers Approach',
+    referenceSolution: q.referenceSolution || null,
+  });
+
+  return prisma.challenge.create({
+    data: {
+      challengerId: userA,
+      challengedId: userB,
+      questionTitle: q.title,
+      questionText: questionPayload,
+      questionCode: q.code,
+      expectedOutput: q.expected,
+      difficulty: q.difficulty,
+      timeLimitSecs: 1800,
+      status: 'ACTIVE',
+      startedAt: new Date(),
+    },
+  });
+}
+
 // ── 9. Matchmaking Queue ─────────────────────────────────────────────
 // ONLY matches when BOTH parties have clicked "Find Random Opponent"
 router.post('/matchmaking/join', async (req: AuthRequest, res: Response) => {
@@ -559,32 +600,42 @@ router.post('/matchmaking/join', async (req: AuthRequest, res: Response) => {
   const mode: ArenaMode = ['EASY', 'MEDIUM', 'HARD', 'BLINDFOLD'].includes(rawMode) ? rawMode : 'MEDIUM';
 
   try {
-    const thirtySecsAgo = new Date(Date.now() - 30 * 1000);
     const thirtyMinsAgo = new Date(Date.now() - 30 * 60 * 1000);
 
-    // 1. Expire old pending challenges
-    await prisma.challenge.updateMany({
-      where: {
-        OR: [{ challengerId: userId }, { challengedId: userId }],
-        status: 'PENDING',
-      },
-      data: { status: 'EXPIRED' },
-    }).catch(() => {});
-
-    // 2. Auto-complete old active challenges (>30m)
-    await prisma.challenge.updateMany({
-      where: {
-        OR: [{ challengerId: userId }, { challengedId: userId }],
-        status: 'ACTIVE',
-        startedAt: { lt: thirtyMinsAgo },
-      },
-      data: { status: 'COMPLETED', endedAt: new Date() },
-    }).catch(() => {});
+    // Parallel cleanup of stale user challenges
+    await Promise.all([
+      prisma.challenge.updateMany({
+        where: {
+          OR: [{ challengerId: userId }, { challengedId: userId }],
+          status: 'PENDING',
+        },
+        data: { status: 'EXPIRED' },
+      }).catch(() => {}),
+      prisma.challenge.updateMany({
+        where: {
+          OR: [{ challengerId: userId }, { challengedId: userId }],
+          status: 'ACTIVE',
+          startedAt: { lt: thirtyMinsAgo },
+        },
+        data: { status: 'COMPLETED', endedAt: new Date() },
+      }).catch(() => {}),
+    ]);
 
     const existingIdx = matchmakingQueue.findIndex(q => q.userId === userId);
     if (existingIdx !== -1) matchmakingQueue.splice(existingIdx, 1);
+
+    // Instant match if another player is already waiting in queue (same mode preferred, else any queued player)
+    const sameModeIdx = matchmakingQueue.findIndex(q => q.userId !== userId && q.mode === mode);
+    const otherIdx = sameModeIdx !== -1 ? sameModeIdx : matchmakingQueue.findIndex(q => q.userId !== userId);
+    if (otherIdx !== -1) {
+      const [otherEntry] = matchmakingQueue.splice(otherIdx, 1);
+      const battleMode: ArenaMode = mode || otherEntry.mode || 'MEDIUM';
+      const challenge = await createMatchedArenaChallenge(userId, otherEntry.userId, battleMode);
+      return res.json({ success: true, matched: true, challengeId: challenge.id, mode: battleMode });
+    }
+
     matchmakingQueue.push({ userId, joinedAt: Date.now(), mode });
-    return res.json({ success: true, mode, queuePosition: matchmakingQueue.length });
+    return res.json({ success: true, matched: false, mode, queuePosition: matchmakingQueue.length });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
@@ -656,35 +707,7 @@ router.get('/matchmaking/status', async (req: AuthRequest, res: Response) => {
 
       // Selected mode priority
       const battleMode: ArenaMode = myQueueItem.mode || otherEntry.mode || 'MEDIUM';
-
-      const q: any = await pickUnusedQuestion(userId, otherEntry.userId, battleMode);
-
-      const questionPayload = JSON.stringify({
-        text: q.text,
-        examples: q.examples,
-        constraints: q.constraints,
-        inputFormat: q.inputFormat,
-        outputFormat: q.outputFormat,
-        optimalTime: q.optimalTime || 'O(N)',
-        optimalSpace: q.optimalSpace || 'O(1)',
-        optimalApproach: q.optimalApproach || 'Optimal Greedy / Two Pointers Approach',
-        referenceSolution: q.referenceSolution || null,
-      });
-
-      const challenge = await prisma.challenge.create({
-        data: {
-          challengerId: userId,
-          challengedId: otherEntry.userId,
-          questionTitle: q.title,
-          questionText: questionPayload,
-          questionCode: q.code,
-          expectedOutput: q.expected,
-          difficulty: q.difficulty,
-          timeLimitSecs: 1800,
-          status: 'ACTIVE',
-          startedAt: new Date(),
-        },
-      });
+      const challenge = await createMatchedArenaChallenge(userId, otherEntry.userId, battleMode);
       return res.json({ matched: true, challengeId: challenge.id });
     }
 

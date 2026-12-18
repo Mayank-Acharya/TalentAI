@@ -996,7 +996,7 @@ export default function QuestionBank({ token }: QuestionBankProps) {
         clearInterval(stepTimer);
         return prev;
       });
-    }, 1600);
+    }, 600);
 
     try {
       const res = await fetch("/api/question-bank/evaluate", {
@@ -1031,10 +1031,8 @@ export default function QuestionBank({ token }: QuestionBankProps) {
     } catch (e) {
       alert("Evaluation failed. Please try again.");
     } finally {
-      setTimeout(() => {
-        clearInterval(stepTimer);
-        setIsEvaluating(false);
-      }, 1800);
+      clearInterval(stepTimer);
+      setIsEvaluating(false);
     }
   };
 
@@ -1086,6 +1084,25 @@ export default function QuestionBank({ token }: QuestionBankProps) {
       return true;
     });
   }, [cp31Rating, cp31Filter, cp31Search, cp31Solved, cp31AllList]);
+
+  const handleDeleteCustomQuestion = async (qId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!confirm('Delete this custom question?')) return;
+    try {
+      const res = await fetch(`/api/question-bank/${qId}`, {
+        method: 'DELETE',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) {
+        setCustomQs(prev => prev.filter(q => q.id !== qId));
+      } else {
+        const d = await res.json().catch(() => ({}));
+        alert(d.error || 'Only recruiters/admins can delete custom questions.');
+      }
+    } catch {
+      alert('Failed to delete question.');
+    }
+  };
 
   const handleCreate = async () => {
     try {
@@ -2173,11 +2190,21 @@ export default function QuestionBank({ token }: QuestionBankProps) {
                         )}
                       </div>
 
-                      <div style={{ textAlign: "center" }}>
+                      <div style={{ textAlign: "center", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
                         <button onClick={(e) => { e.stopPropagation(); handleOpenPractice(q); }}
                           style={{ padding: "6px 16px", borderRadius: 9, border: "none", background: "linear-gradient(135deg, var(--brand), #1d4ed8)", color: "#fff", fontWeight: 800, fontSize: "0.72rem", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5, boxShadow: "0 2px 8px rgba(37,99,235,0.25)" }}>
                           <Play size={12} /> Solve (+5 pts)
                         </button>
+                        {!String(q.id).startsWith("lc-") && !String(q.id).startsWith("cp-") && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteCustomQuestion(q.id, e)}
+                            title="Delete Custom Question"
+                            style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid rgba(239,68,68,0.25)", background: "rgba(239,68,68,0.08)", color: "#ef4444", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

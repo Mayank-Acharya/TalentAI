@@ -59,21 +59,47 @@ router.get('/', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', 'I
 
     const completionRate = totalSessions > 0 ? Math.round((completedSessions / totalSessions) * 100) : 0;
 
-    // 4. Average AI evaluation score
-    // Gather all evaluations associated with this company
-    const evaluations = await prisma.evaluation.findMany({
+    // 4. Average AI evaluation score & Score distribution (unanswered questions = 0; violations = -30 pts & max 70)
+    const companySessions = await prisma.interviewSession.findMany({
       where: {
-        answer: {
-          session: {
-            interview: { companyId },
+        interview: { companyId },
+        status: 'COMPLETED',
+      },
+      include: {
+        interview: { select: { _count: { select: { questions: true } } } },
+        plagiarismReport: { select: { tabSwitchCount: true, copyPasteCount: true, exitFullScreenCount: true } },
+        answers: {
+          select: {
+            evaluation: { select: { score: true, overrideScore: true } },
           },
         },
       },
-      select: { score: true },
     });
 
-    const averageScore = evaluations.length > 0
-      ? Math.round(evaluations.reduce((acc, curr) => acc + curr.score, 0) / evaluations.length)
+    const sessionFinalScores: number[] = [];
+    for (const s of companySessions) {
+      const totalQuestions = Math.max(s.answers.length, s.interview?._count?.questions ?? s.answers.length);
+      if (totalQuestions === 0) continue;
+      let sum = 0;
+      let anyEvaluated = false;
+      for (const a of s.answers) {
+        if (a.evaluation) {
+          anyEvaluated = true;
+          sum += a.evaluation.overrideScore ?? a.evaluation.score ?? 0;
+        }
+      }
+      if (!anyEvaluated && s.answers.length === 0) continue;
+      let sessionScore = Math.round(sum / totalQuestions);
+      const pr = s.plagiarismReport;
+      const violations = pr ? (pr.tabSwitchCount + pr.copyPasteCount + pr.exitFullScreenCount) : 0;
+      if (violations > 0) {
+        sessionScore = Math.max(0, Math.min(70, sessionScore - 30));
+      }
+      sessionFinalScores.push(sessionScore);
+    }
+
+    const averageScore = sessionFinalScores.length > 0
+      ? Math.round(sessionFinalScores.reduce((acc, sc) => acc + sc, 0) / sessionFinalScores.length)
       : 0;
 
     // 5. Score distribution (for charts)
@@ -84,10 +110,10 @@ router.get('/', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', 'I
       '86-100': 0,
     };
 
-    evaluations.forEach(ev => {
-      if (ev.score <= 50) scoreRanges['0-50']++;
-      else if (ev.score <= 70) scoreRanges['51-70']++;
-      else if (ev.score <= 85) scoreRanges['71-85']++;
+    sessionFinalScores.forEach(sc => {
+      if (sc <= 50) scoreRanges['0-50']++;
+      else if (sc <= 70) scoreRanges['51-70']++;
+      else if (sc <= 85) scoreRanges['71-85']++;
       else scoreRanges['86-100']++;
     });
 

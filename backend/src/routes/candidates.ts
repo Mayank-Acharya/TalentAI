@@ -57,7 +57,10 @@ router.get('/', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', 'I
             createdAt: true,
             completedAt: true,
             interview: {
-              select: { title: true },
+              select: {
+                title: true,
+                _count: { select: { questions: true } },
+              },
             },
             plagiarismReport: {
               select: {
@@ -312,7 +315,11 @@ router.get('/:id', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER',
       include: {
         sessions: {
           include: {
-            interview: true,
+            interview: {
+              include: {
+                questions: { select: { id: true } },
+              },
+            },
             plagiarismReport: true,
             answers: {
               include: {

@@ -497,7 +497,7 @@ export default function Arena({ token }: ArenaProps) {
           }
         }
       } catch (e) {}
-    }, 1000);
+    }, 600);
     return () => { clearInterval(timerInt); clearInterval(statusInt); };
   }, [isSearchingQueue, headers, pollActive]);
 
@@ -641,7 +641,18 @@ export default function Arena({ token }: ArenaProps) {
         headers: { 'Content-Type': 'application/json', ...headers() },
         body: JSON.stringify({ mode: arenaMode }),
       });
-      if (res.ok) { setIsSearchingQueue(true); setQueueTimer(0); }
+      if (res.ok) {
+        const data = await res.json();
+        if (data.matched && data.challengeId) {
+          setIsSearchingQueue(false);
+          setQueueTimer(0);
+          setIsLoadingBattle(true);
+          pollActive();
+          return;
+        }
+        setIsSearchingQueue(true);
+        setQueueTimer(0);
+      }
     } catch (e) {}
   };
 
@@ -707,7 +718,7 @@ export default function Arena({ token }: ArenaProps) {
         clearInterval(stepTimer);
         return prev;
       });
-    }, 1800);
+    }, 650);
 
     try {
       const res = await fetch('/api/arena/challenge/submit', {
@@ -741,10 +752,8 @@ export default function Arena({ token }: ArenaProps) {
     } catch (e) {
       alert('Submission error');
     } finally {
-      setTimeout(() => {
-        clearInterval(stepTimer);
-        setIsEvaluating(false);
-      }, 2000);
+      clearInterval(stepTimer);
+      setIsEvaluating(false);
     }
   };
 

@@ -17,25 +17,72 @@ function truncate(str: string = '', maxLen: number = 22): string {
 }
 
 /* ── helpers ──────────────────────────────────────────── */
+function getSessionScoreMetrics(s: any) {
+  const answers: any[] = s?.answers || [];
+  const totalQ = Math.max(
+    answers.length,
+    s?.interview?._count?.questions ?? s?.interview?.questions?.length ?? answers.length
+  );
+  let correct = 0;
+  let scoreTotal = 0;
+  let evaluatedCount = 0;
+  for (const ans of answers) {
+    const sc = ans.evaluation?.overrideScore ?? ans.evaluation?.score ?? 0;
+    if (sc >= 60) correct++;
+    if (ans.evaluation) {
+      scoreTotal += sc;
+      evaluatedCount++;
+    }
+  }
+  const unanswered = Math.max(0, totalQ - answers.length);
+  const pr = s?.plagiarismReport;
+  const totalViolations = pr
+    ? (pr.tabSwitchCount || 0) + (pr.copyPasteCount || 0) + (pr.exitFullScreenCount || 0)
+    : 0;
+  const hasViolations = totalViolations > 0;
+
+  let avgScore: number | null = totalQ > 0 && evaluatedCount > 0 ? Math.round(scoreTotal / totalQ) : null;
+  if (avgScore !== null && hasViolations) {
+    // Violations detected: directly cut 30 points and cap out of 70 max
+    avgScore = Math.max(0, Math.min(70, avgScore - 30));
+  }
+
+  return {
+    attempted: answers.length,
+    totalQuestions: totalQ,
+    unanswered,
+    correct,
+    pct: totalQ > 0 ? Math.round((correct / totalQ) * 100) : 0,
+    avgScore,
+    hasViolations,
+    totalViolations,
+  };
+}
+
 function getMetrics(sessions: any[]) {
   if (!sessions || sessions.length === 0)
-    return { attempted: 0, correct: 0, pct: 0, avgScore: null };
+    return { attempted: 0, totalQuestions: 0, unanswered: 0, correct: 0, pct: 0, avgScore: null, hasViolations: false, totalViolations: 0 };
 
-  let attempted = 0, correct = 0, scoreTotal = 0, scoreCount = 0;
+  let attempted = 0, totalQuestions = 0, unanswered = 0, correct = 0, totalViolations = 0;
+  const sessionScores: number[] = [];
   for (const s of sessions) {
-    if (!s.answers) continue;
-    for (const ans of s.answers) {
-      attempted++;
-      const sc = ans.evaluation?.overrideScore ?? ans.evaluation?.score ?? 0;
-      if (sc >= 60) correct++;
-      if (ans.evaluation) { scoreTotal += sc; scoreCount++; }
-    }
+    const m = getSessionScoreMetrics(s);
+    attempted += m.attempted;
+    totalQuestions += m.totalQuestions;
+    unanswered += m.unanswered;
+    correct += m.correct;
+    totalViolations += m.totalViolations;
+    if (m.avgScore !== null) sessionScores.push(m.avgScore);
   }
   return {
     attempted,
+    totalQuestions,
+    unanswered,
     correct,
-    pct: attempted > 0 ? Math.round((correct / attempted) * 100) : 0,
-    avgScore: scoreCount > 0 ? Math.round(scoreTotal / scoreCount) : null,
+    pct: totalQuestions > 0 ? Math.round((correct / totalQuestions) * 100) : 0,
+    avgScore: sessionScores.length > 0 ? Math.round(sessionScores.reduce((a, b) => a + b, 0) / sessionScores.length) : null,
+    hasViolations: totalViolations > 0,
+    totalViolations,
   };
 }
 
@@ -265,8 +312,9 @@ const downloadCandidatePDF = (candidate: any, autoPrint = false) => {
       <div class="score-banner">
         <div>
           <div style="font-size: 12px; opacity: 0.85; text-transform: uppercase; font-weight: 800; letter-spacing: 0.05em;">Overall Technical Rating</div>
-          <div class="score-badge">${metrics.avgScore !== null ? `${metrics.avgScore}/100` : 'N/A'}</div>
-          <div style="font-size: 12px; margin-top: 6px;">Success Rate: ${metrics.pct}% (${metrics.correct}/${metrics.attempted} Questions Passed)</div>
+          <div class="score-badge">${metrics.avgScore !== null ? `${metrics.avgScore}/${metrics.hasViolations ? '70 (Max Cap)' : '100'}` : 'N/A'}</div>
+          <div style="font-size: 12px; margin-top: 6px;">Success Rate: ${metrics.pct}% (${metrics.correct}/${metrics.totalQuestions || metrics.attempted} Questions Passed${metrics.unanswered > 0 ? ` · ${metrics.unanswered} Unanswered = 0 pts` : ''})</div>
+          ${metrics.hasViolations ? `<div style="font-size: 11px; margin-top: 4px; background: rgba(220,38,38,0.35); display: inline-block; padding: 2px 8px; border-radius: 6px; font-weight: 800;">⚠️ −30 Integrity Penalty Applied (${metrics.totalViolations} Violation${metrics.totalViolations > 1 ? 's' : ''} · Scored out of 70)</div>` : ''}
         </div>
         <div>
           <span class="elig-tag">${elig.label}</span>
@@ -569,6 +617,10 @@ export default function Candidates({ token, user }: CandidatesProps) {
         ...c,
         sessions: (c.sessions || []).filter((s: any) => s.id !== sessionToDelete.id)
       })));
+      setCandidateDetail((prev: any) => prev ? ({
+        ...prev,
+        sessions: (prev.sessions || []).filter((s: any) => s.id !== sessionToDelete.id),
+      }) : prev);
       setSessionToDelete(null);
     } catch (err: any) {
       alert(err.message || 'Error deleting session');
@@ -1053,17 +1105,10 @@ export default function Candidates({ token, user }: CandidatesProps) {
                         </td>
                       </tr>
                     ) : filteredRows.map(({ candidateId, candidateName, session }, idx) => {
-                      // Per-session metrics
-                      const answers: any[] = session.answers || [];
-                      const attempted = answers.length;
-                      let correct = 0, scoreTotal = 0, scoreCount = 0;
-                      for (const ans of answers) {
-                        const sc = ans.evaluation?.overrideScore ?? ans.evaluation?.score ?? 0;
-                        if (sc >= 60) correct++;
-                        if (ans.evaluation) { scoreTotal += sc; scoreCount++; }
-                      }
-                      const pct = attempted > 0 ? Math.round((correct / attempted) * 100) : 0;
-                      const avgScore = scoreCount > 0 ? Math.round(scoreTotal / scoreCount) : null;
+                      const sm = getSessionScoreMetrics(session);
+                      const attempted = sm.attempted;
+                      const pct = sm.pct;
+                      const avgScore = sm.avgScore;
 
                       // Duration
                       let durationStr = '—';
@@ -1129,7 +1174,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
 
                           {/* Questions */}
                           <td style={{ textAlign: 'center', fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.95rem' }}>
-                            {attempted}
+                            {attempted}/{sm.totalQuestions}
                           </td>
 
                           {/* Success % */}
@@ -1150,12 +1195,19 @@ export default function Candidates({ token, user }: CandidatesProps) {
                           {/* Avg Score */}
                           <td style={{ textAlign: 'center' }}>
                             {avgScore !== null ? (
-                              <span style={{
-                                fontWeight: 800, fontSize: '0.95rem',
-                                color: avgScore >= 70 ? '#16a34a' : avgScore >= 50 ? '#2563eb' : '#ca8a04',
-                              }}>
-                                {avgScore}/100
-                              </span>
+                              <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center' }}>
+                                <span style={{
+                                  fontWeight: 800, fontSize: '0.95rem',
+                                  color: sm.hasViolations ? '#dc2626' : avgScore >= 70 ? '#16a34a' : avgScore >= 50 ? '#2563eb' : '#ca8a04',
+                                }}>
+                                  {avgScore}/{sm.hasViolations ? '70' : '100'}
+                                </span>
+                                {sm.hasViolations && (
+                                  <span style={{ fontSize: '0.6rem', fontWeight: 800, color: '#dc2626' }}>
+                                    −30 Violation
+                                  </span>
+                                )}
+                              </div>
                             ) : (
                               <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>—</span>
                             )}
@@ -1201,6 +1253,23 @@ export default function Candidates({ token, user }: CandidatesProps) {
                               >
                                 <FileText style={{ width: 11, height: 11 }} /> PDF
                               </button>
+                              {!isStudent && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSessionToDelete({ id: session.id, title: interviewTitle });
+                                  }}
+                                  title="Delete Session Entry"
+                                  style={{
+                                    padding: '5px 8px', borderRadius: 8,
+                                    background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)',
+                                    color: '#ef4444', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                  }}
+                                >
+                                  <Trash2 style={{ width: 12, height: 12 }} />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1462,12 +1531,19 @@ export default function Candidates({ token, user }: CandidatesProps) {
                       </td>
                       <td style={{ textAlign: 'center' }}>
                         {m.avgScore !== null ? (
-                          <span style={{
-                            fontWeight: 800, fontSize: '0.95rem',
-                            color: m.avgScore >= 70 ? '#16a34a' : m.avgScore >= 50 ? '#2563eb' : '#ca8a04',
-                          }}>
-                            {m.avgScore}/100
-                          </span>
+                          <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center' }}>
+                            <span style={{
+                              fontWeight: 800, fontSize: '0.95rem',
+                              color: m.hasViolations ? '#dc2626' : m.avgScore >= 70 ? '#16a34a' : m.avgScore >= 50 ? '#2563eb' : '#ca8a04',
+                            }}>
+                              {m.avgScore}/{m.hasViolations ? '70' : '100'}
+                            </span>
+                            {m.hasViolations && (
+                              <span style={{ fontSize: '0.6rem', fontWeight: 800, color: '#dc2626' }}>
+                                −30 Penalty
+                              </span>
+                            )}
+                          </div>
                         ) : (
                           <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>—</span>
                         )}
@@ -1485,29 +1561,48 @@ export default function Candidates({ token, user }: CandidatesProps) {
                           <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>No data</span>
                         )}
                       </td>
-                      <td style={{ textAlign: 'right' }}>
-                        {(c.status === 'INVITED' || (c.sessions && c.sessions.length > 0)) ? (
-                          <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '4px 9px', borderRadius: 7, background: 'rgba(16,185,129,0.1)', color: '#16a34a', border: '1px solid rgba(16,185,129,0.25)', whiteSpace: 'nowrap' }}>
-                            Invited ✓
-                          </span>
-                        ) : (
-                          <button
-                            onClick={e => {
-                              e.stopPropagation();
-                              setInviteCandidateId(c.id);
-                              if (interviews.length > 0) setInviteInterviewId(interviews[0].id);
-                              setGeneratedInviteUrl('');
-                              setShowInviteModal(true);
-                            }}
-                            style={{
-                              padding: '5px 10px', borderRadius: 8, fontSize: '0.72rem', fontWeight: 700,
-                              background: 'rgba(37,99,235,0.08)', border: '1px solid rgba(37,99,235,0.2)',
-                              color: 'var(--brand)', cursor: 'pointer',
-                            }}
-                          >
-                            Invite
-                          </button>
-                        )}
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          {(c.status === 'INVITED' || (c.sessions && c.sessions.length > 0)) ? (
+                            <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '4px 9px', borderRadius: 7, background: 'rgba(16,185,129,0.1)', color: '#16a34a', border: '1px solid rgba(16,185,129,0.25)', whiteSpace: 'nowrap' }}>
+                              Invited ✓
+                            </span>
+                          ) : (
+                            <button
+                              onClick={e => {
+                                e.stopPropagation();
+                                setInviteCandidateId(c.id);
+                                if (interviews.length > 0) setInviteInterviewId(interviews[0].id);
+                                setGeneratedInviteUrl('');
+                                setShowInviteModal(true);
+                              }}
+                              style={{
+                                padding: '5px 10px', borderRadius: 8, fontSize: '0.72rem', fontWeight: 700,
+                                background: 'rgba(37,99,235,0.08)', border: '1px solid rgba(37,99,235,0.2)',
+                                color: 'var(--brand)', cursor: 'pointer',
+                              }}
+                            >
+                              Invite
+                            </button>
+                          )}
+                          {!isStudent && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCandidateToDelete(c);
+                              }}
+                              title="Delete Candidate"
+                              style={{
+                                width: 28, height: 28, borderRadius: 8,
+                                background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)',
+                                color: '#ef4444', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                              }}
+                            >
+                              <Trash2 style={{ width: 13, height: 13 }} />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1848,10 +1943,15 @@ export default function Candidates({ token, user }: CandidatesProps) {
                     return m.attempted > 0 ? (
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: 20 }}>
                         {[
-                          { label: 'Questions Attempted', value: m.attempted, color: 'var(--brand)', icon: <Hash style={{ width: 14, height: 14 }} /> },
+                          { label: 'Questions Attempted', value: `${m.attempted}/${m.totalQuestions || m.attempted}`, color: 'var(--brand)', icon: <Hash style={{ width: 14, height: 14 }} /> },
                           { label: 'Correctly Solved', value: m.correct, color: '#16a34a', icon: <CheckCircle2 style={{ width: 14, height: 14 }} /> },
                           { label: 'Success Rate', value: `${m.pct}%`, color: m.pct >= 60 ? '#16a34a' : '#ca8a04', icon: <PercentSquare style={{ width: 14, height: 14 }} /> },
-                          { label: 'Avg AI Score', value: m.avgScore !== null ? `${m.avgScore}/100` : '—', color: 'var(--brand)', icon: <Award style={{ width: 14, height: 14 }} /> },
+                          {
+                            label: m.hasViolations ? 'Score (−30 Violation · Max 70)' : 'Avg AI Score',
+                            value: m.avgScore !== null ? `${m.avgScore}/${m.hasViolations ? '70' : '100'}` : '—',
+                            color: m.hasViolations ? '#dc2626' : 'var(--brand)',
+                            icon: <Award style={{ width: 14, height: 14 }} />
+                          },
                         ].map(s => (
                           <div key={s.label} style={{
                             background: 'var(--bg-card)', border: '1px solid var(--border)',
@@ -1927,6 +2027,23 @@ export default function Candidates({ token, user }: CandidatesProps) {
                               <span style={{ fontSize: '0.7rem', fontWeight: 900, padding: '3px 12px', borderRadius: 999, background: 'rgba(4,120,87,0.18)', border: '1.5px solid rgba(4,120,87,0.45)', color: '#047857', letterSpacing: '0.02em' }}>
                                 ✓ Completed
                               </span>
+                            )}
+                            {!isStudent && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSessionToDelete({ id: sess.id, title: sess.interview?.title || 'Assessment Session' });
+                                }}
+                                title="Delete this session"
+                                style={{
+                                  width: 26, height: 26, borderRadius: 7,
+                                  background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)',
+                                  color: '#ef4444', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                }}
+                              >
+                                <Trash2 style={{ width: 12, height: 12 }} />
+                              </button>
                             )}
                             {expandedSession === sess.id
                               ? <ChevronUp style={{ width: 16, height: 16, color: 'var(--text-muted)' }} />

@@ -69,7 +69,7 @@ export default function Interviews({ token }: InterviewsProps) {
   const [lcError, setLcError] = useState('');
   const [lcSearch, setLcSearch] = useState('');
   const [lcDiff, setLcDiff] = useState<'ALL' | 'Easy' | 'Medium' | 'Hard'>('ALL');
-  const [lcTotal, setLcTotal] = useState(0);
+  const [lcVisibleCount, setLcVisibleCount] = useState(80);
   const [behavProblems, setBehavProblems] = useState<any[]>([]);
   const [bhLoading, setBhLoading] = useState(false);
   const [autoSelectDiff, setAutoSelectDiff] = useState<'MIXED' | 'EASY' | 'MEDIUM' | 'HARD'>('MIXED');
@@ -120,13 +120,28 @@ export default function Interviews({ token }: InterviewsProps) {
   const fetchLC = useCallback(async () => {
     setLcLoading(true); setLcError('');
     try {
-      const p = new URLSearchParams({ page: '1', limit: '4000', difficulty: lcDiff, search: lcSearch, source: 'LEETCODE' });
+      const p = new URLSearchParams({ page: '1', limit: '5000', source: 'LEETCODE' });
       const res = await fetch(`/api/leetcode/problems?${p}`, { headers: hdr() });
       const d = await res.json();
-      if (!res.ok) throw new Error(d.error || 'Failed');
-      setLcProblems(d.problems || []); setLcTotal(d.total || 0);
-    } catch (e: any) { setLcError(e.message); } finally { setLcLoading(false); }
-  }, [lcDiff, lcSearch, hdr]);
+      if (!res.ok) throw new Error(d.error || 'Failed to load LeetCode problems');
+      setLcProblems(d.problems || []);
+    } catch (e: any) { setLcError(e.message || 'Failed to load LeetCode problems'); } finally { setLcLoading(false); }
+  }, [hdr]);
+
+  const filteredLC = useMemo(() => {
+    const q = lcSearch.trim().toLowerCase();
+    return lcProblems.filter(p => {
+      if (lcDiff !== 'ALL' && (p.difficulty || '').toUpperCase() !== lcDiff.toUpperCase()) return false;
+      if (!q) return true;
+      return (
+        String(p.questionFrontendId || p.id || '').toLowerCase().includes(q) ||
+        (p.title || '').toLowerCase().includes(q) ||
+        (p.titleSlug || '').toLowerCase().includes(q)
+      );
+    });
+  }, [lcProblems, lcDiff, lcSearch]);
+
+  useEffect(() => { setLcVisibleCount(80); }, [lcDiff, lcSearch]);
 
   const fetchBehavioral = useCallback(async () => {
     setBhLoading(true);
@@ -239,7 +254,7 @@ export default function Interviews({ token }: InterviewsProps) {
 
   const addLC = async (p: any) => {
     const pid = parseInt(p.questionFrontendId || p.id || '0');
-    if (questions.some(q => q.leetcodeId === pid)) return;
+    if (questions.some(q => (pid > 0 && q.leetcodeId === pid) || (p.titleSlug && q.leetcodeSlug === p.titleSlug))) return;
     let detail: any = p;
     if (p.titleSlug) {
       try {
@@ -787,7 +802,11 @@ export default function Interviews({ token }: InterviewsProps) {
                 <h4 style={s({ fontSize: '0.88rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0 })}>Questions <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>({questions.length})</span></h4>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button onClick={addManual} style={s({ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 13px', borderRadius: 9, border: '1px solid var(--border)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' })}><Plus size={13} /> Custom Q</button>
-                  <button onClick={() => setShowBank(v => !v)} style={s({ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 13px', borderRadius: 9, border: 'none', background: showBank ? '#1e40af' : '#2563eb', color: '#fff', fontSize: '0.78rem', fontWeight: 800, cursor: 'pointer' })}><BookOpen size={13} /> {showBank ? 'Close Bank' : 'Question Bank'}</button>
+                  <button onClick={() => {
+                    const next = !showBank;
+                    setShowBank(next);
+                    if (next && lcProblems.length === 0 && !lcLoading) fetchLC();
+                  }} style={s({ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 13px', borderRadius: 9, border: 'none', background: showBank ? '#1e40af' : '#2563eb', color: '#fff', fontSize: '0.78rem', fontWeight: 800, cursor: 'pointer' })}><BookOpen size={13} /> {showBank ? 'Close Bank' : 'Question Bank'}</button>
                 </div>
               </div>
 
@@ -809,10 +828,10 @@ export default function Interviews({ token }: InterviewsProps) {
                         </FieldSelect>
                         <div style={{ display: 'flex', flex: 1, minWidth: 160, position: 'relative' }}>
                           <Search style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', width: 12, height: 12, color: 'var(--text-secondary)' }} />
-                          <input type="text" placeholder="Search problems..." value={lcSearch} onChange={e => setLcSearch(e.target.value)} onKeyDown={e => e.key === 'Enter' && fetchLC()}
+                          <input type="text" placeholder="Search all 3,181 problems by # or title..." value={lcSearch} onChange={e => setLcSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && lcProblems.length === 0) fetchLC(); }}
                             style={s({ width: '100%', paddingLeft: 26, paddingRight: 10, paddingTop: 6, paddingBottom: 6, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-primary)', color: 'var(--text-primary)', fontSize: '0.76rem', outline: 'none' })} />
                         </div>
-                        <button onClick={() => fetchLC()} style={s({ padding: '6px 12px', borderRadius: 8, background: '#2563eb', color: '#fff', border: 'none', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' })}>Search</button>
+                        <button onClick={() => lcProblems.length === 0 ? fetchLC() : setLcVisibleCount(80)} style={s({ padding: '6px 12px', borderRadius: 8, background: '#2563eb', color: '#fff', border: 'none', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' })}>{lcProblems.length === 0 ? 'Reload' : 'Filter'}</button>
                         <div style={{ height: 20, width: 1, background: 'var(--border)' }} />
                         <FieldSelect value={autoSelectDiff} onChange={(v: any) => setAutoSelectDiff(v)} style={{ fontSize: '0.76rem', padding: '6px 10px' }}>
                           <option value="MIXED">Auto: Mixed</option><option value="EASY">Easy</option><option value="MEDIUM">Medium</option><option value="HARD">Hard</option>
@@ -821,16 +840,30 @@ export default function Interviews({ token }: InterviewsProps) {
                           <Zap size={11} /> {autoSelecting ? 'Picking...' : 'Auto-Pick'}
                         </button>
                       </div>
-                      {lcError && <p style={{ color: '#ef4444', fontSize: '0.75rem', margin: 0, fontWeight: 600 }}>{lcError}</p>}
-                      <div style={s({ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 240, overflowY: 'auto', paddingRight: 4 })}>
-                        {lcLoading ? <p style={{ textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', padding: '20px 0' }}>Loading {lcDiff === 'ALL' ? '3000+' : lcDiff} problems...</p>
-                          : lcProblems.length === 0 ? <p style={{ textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', padding: '20px 0' }}>No problems found</p>
-                          : lcProblems.slice(0, 80).map(p => {
-                            const added = questions.some(q => q.leetcodeId === parseInt(p.questionFrontendId || p.id));
+                      {lcError && (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <p style={{ color: '#ef4444', fontSize: '0.75rem', margin: 0, fontWeight: 600 }}>{lcError}</p>
+                          <button onClick={fetchLC} style={s({ padding: '4px 10px', borderRadius: 6, background: '#ef4444', color: '#fff', border: 'none', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer' })}>Retry</button>
+                        </div>
+                      )}
+                      <div
+                        onScroll={e => {
+                          const el = e.currentTarget;
+                          if (el.scrollTop + el.clientHeight >= el.scrollHeight - 40 && lcVisibleCount < filteredLC.length) {
+                            setLcVisibleCount(prev => Math.min(filteredLC.length, prev + 80));
+                          }
+                        }}
+                        style={s({ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 280, overflowY: 'auto', paddingRight: 4 })}
+                      >
+                        {lcLoading ? <p style={{ textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', padding: '20px 0' }}>Loading all 3,181 LeetCode problems...</p>
+                          : filteredLC.length === 0 ? <p style={{ textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', padding: '20px 0' }}>No matching problems found</p>
+                          : filteredLC.slice(0, lcVisibleCount).map(p => {
+                            const pid = parseInt(p.questionFrontendId || p.id || '0');
+                            const added = questions.some(q => (pid > 0 && q.leetcodeId === pid) || (p.titleSlug && q.leetcodeSlug === p.titleSlug));
                             const dc = DIFF_COLOR[(p.difficulty || '').toUpperCase()] || '#94a3b8';
                             return (
-                              <div key={p.questionFrontendId || p.id} style={s({ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)' })}>
-                                <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#2563eb', minWidth: 36, flexShrink: 0 }}>#{p.questionFrontendId || p.id}</span>
+                              <div key={p.questionFrontendId || p.titleSlug || p.id} style={s({ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)' })}>
+                                <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#2563eb', minWidth: 42, flexShrink: 0 }}>#{p.questionFrontendId || p.id}</span>
                                 <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as any }}>{p.title}</span>
                                 <span style={{ fontSize: '0.65rem', fontWeight: 800, color: dc, flexShrink: 0 }}>{p.difficulty}</span>
                                 <button onClick={() => addLC(p)} disabled={added} style={s({ padding: '3px 10px', borderRadius: 6, border: 'none', background: added ? 'var(--border)' : '#2563eb', color: '#fff', fontSize: '0.7rem', fontWeight: 700, cursor: added ? 'default' : 'pointer', flexShrink: 0 })}>{added ? 'Added' : '+ Add'}</button>
@@ -838,7 +871,19 @@ export default function Interviews({ token }: InterviewsProps) {
                             );
                           })}
                       </div>
-                      {lcTotal > 0 && !lcLoading && <p style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', margin: 0, fontWeight: 600 }}>Showing {Math.min(80, lcProblems.length)} of {lcTotal.toLocaleString()} problems (use Search to filter)</p>}
+                      {filteredLC.length > 0 && !lcLoading && (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' as any, gap: 8 }}>
+                          <p style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', margin: 0, fontWeight: 600 }}>
+                            Showing {Math.min(lcVisibleCount, filteredLC.length).toLocaleString()} of {filteredLC.length.toLocaleString()} matching ({lcProblems.length.toLocaleString()} total loaded) — scroll for more
+                          </p>
+                          {lcVisibleCount < filteredLC.length && (
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button onClick={() => setLcVisibleCount(prev => Math.min(filteredLC.length, prev + 200))} style={s({ padding: '3px 9px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg-primary)', color: 'var(--text-primary)', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer' })}>Load +200</button>
+                              <button onClick={() => setLcVisibleCount(filteredLC.length)} style={s({ padding: '3px 9px', borderRadius: 6, border: 'none', background: '#2563eb', color: '#fff', fontSize: '0.7rem', fontWeight: 700, cursor: 'pointer' })}>Show All ({filteredLC.length.toLocaleString()})</button>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </>
                   )}
 

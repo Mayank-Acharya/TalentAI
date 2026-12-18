@@ -555,34 +555,52 @@ export default function Dashboard({ token, onTabChange }: DashboardProps) {
                       <td style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
                         {new Date(session.createdAt).toLocaleDateString()}
                       </td>
-                      <td style={{ textAlign: 'right' }}>
-                        {session.status === 'COMPLETED' ? (
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          {session.status === 'COMPLETED' ? (
+                            <button
+                              onClick={() => onTabChange('candidates')}
+                              style={{
+                                display: 'inline-flex', alignItems: 'center', gap: 4,
+                                padding: '4px 10px', borderRadius: 8, border: '1px solid var(--border)',
+                                background: 'none', color: 'var(--brand)', fontSize: '0.72rem', fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Review <ChevronRight style={{ width: 12, height: 12 }} />
+                            </button>
+                          ) : (
+                            <a
+                              href={`/session/${session.token}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              style={{
+                                display: 'inline-flex', alignItems: 'center', gap: 4,
+                                padding: '4px 10px', borderRadius: 8, border: '1px solid var(--border)',
+                                background: 'none', color: 'var(--text-muted)', fontSize: '0.72rem', fontWeight: 700,
+                                textDecoration: 'none',
+                              }}
+                            >
+                              Open <ExternalLink style={{ width: 11, height: 11 }} />
+                            </a>
+                          )}
                           <button
-                            onClick={() => onTabChange('candidates')}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSessionToDelete(session);
+                            }}
+                            title="Delete Session Entry"
                             style={{
-                              display: 'inline-flex', alignItems: 'center', gap: 4,
-                              padding: '4px 10px', borderRadius: 8, border: '1px solid var(--border)',
-                              background: 'none', color: 'var(--brand)', fontSize: '0.72rem', fontWeight: 700,
-                              cursor: 'pointer',
+                              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                              width: 28, height: 28, borderRadius: 8,
+                              border: '1px solid rgba(239,68,68,0.25)',
+                              background: 'rgba(239,68,68,0.08)', color: '#ef4444', cursor: 'pointer',
                             }}
                           >
-                            Review <ChevronRight style={{ width: 12, height: 12 }} />
+                            <Trash2 style={{ width: 13, height: 13 }} />
                           </button>
-                        ) : (
-                          <a
-                            href={`/session/${session.token}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{
-                              display: 'inline-flex', alignItems: 'center', gap: 4,
-                              padding: '4px 10px', borderRadius: 8, border: '1px solid var(--border)',
-                              background: 'none', color: 'var(--text-muted)', fontSize: '0.72rem', fontWeight: 700,
-                              textDecoration: 'none',
-                            }}
-                          >
-                            Open <ExternalLink style={{ width: 11, height: 11 }} />
-                          </a>
-                        )}
+                        </div>
                       </td>
                     </tr>
                   );
