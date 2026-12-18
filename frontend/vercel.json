@@ -2,11 +2,11 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://YOUR_BACKEND_URL.onrender.com/api/:path*"
+      "destination": "https://talentai-backend-cunv.onrender.com/api/:path*"
     },
     {
       "source": "/uploads/:path*",
-      "destination": "https://YOUR_BACKEND_URL.onrender.com/uploads/:path*"
+      "destination": "https://talentai-backend-cunv.onrender.com/uploads/:path*"
     },
     {
       "source": "/(.*)",
