@@ -112,7 +112,7 @@ router.post('/start/:token', async (req, res) => {
 // 3. Submit answer (supports multipart upload for webcam video recording)
 router.post('/submit-answer/:token', upload.single('video'), async (req, res) => {
   const { token } = req.params;
-  const { questionId, answerText, codeContent } = req.body;
+  const { questionId, answerText, codeContent, codeLanguage, uiLanguage } = req.body;
   const videoFile = req.file;
 
   if (!questionId) {
@@ -149,6 +149,8 @@ router.post('/submit-answer/:token', upload.single('video'), async (req, res) =>
       questionType: question.type,
       answerText: promptText,
       codeContent: codeContent || undefined,
+      language: codeLanguage || undefined,
+      uiLanguage: uiLanguage || session.candidateLanguage || undefined,
       optimalTime: (question as any).optimalTime || undefined,
       optimalSpace: (question as any).optimalSpace || undefined,
       optimalApproach: (question as any).optimalApproach || undefined,
@@ -218,12 +220,14 @@ router.post('/plagiarism/:token', async (req, res) => {
       return res.status(404).json({ error: 'Session not found' });
     }
 
-    const report = await prisma.plagiarismReport.findUnique({
+    let report = await prisma.plagiarismReport.findUnique({
       where: { sessionId: session.id },
     });
 
     if (!report) {
-      return res.status(404).json({ error: 'Plagiarism report container not found' });
+      report = await prisma.plagiarismReport.create({
+        data: { sessionId: session.id, violationsLog: '[]' },
+      });
     }
 
     let tabSwitchCount = report.tabSwitchCount;
@@ -234,7 +238,13 @@ router.post('/plagiarism/:token', async (req, res) => {
     if (type === 'COPY_PASTE') copyPasteCount++;
     if (type === 'FULLSCREEN_EXIT') exitFullScreenCount++;
 
-    const log = JSON.parse(report.violationsLog);
+    let log: any[] = [];
+    try {
+      log = JSON.parse(report.violationsLog || '[]');
+      if (!Array.isArray(log)) log = [];
+    } catch {
+      log = [];
+    }
     log.push({
       timestamp: new Date().toISOString(),
       type,

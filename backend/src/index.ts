@@ -87,8 +87,11 @@ app.listen(primaryPort, '0.0.0.0', () => {
 
 if (primaryPort !== 10000) {
   try {
-    app.listen(10000, '0.0.0.0', () => {
+    const secondaryServer = app.listen(10000, '0.0.0.0', () => {
       console.log(`[TalentAI Server] also listening on http://0.0.0.0:10000`);
+    });
+    secondaryServer.on('error', (err: any) => {
+      console.log('Dual port bind notice:', err?.message || err);
     });
   } catch (err) {
     console.log('Dual port bind notice:', err);

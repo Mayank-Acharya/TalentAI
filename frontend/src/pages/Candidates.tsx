@@ -278,6 +278,9 @@ const downloadCandidatePDF = (candidate: any, autoPrint = false) => {
         if (!s.plagiarismReport) return '';
         const pr = s.plagiarismReport;
         const totalV = pr.tabSwitchCount + pr.copyPasteCount + pr.exitFullScreenCount;
+        let vLogs: any[] = [];
+        try { vLogs = JSON.parse(pr.violationsLog || '[]'); } catch {}
+        const escHtml = (str: string) => String(str || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         return `
           <div style="background: ${totalV > 0 ? '#fef2f2' : '#f0fdf4'}; border: 1px solid ${totalV > 0 ? '#fca5a5' : '#86efac'}; border-radius: 10px; padding: 14px 18px; margin-bottom: 20px;">
             <div style="font-size: 12px; font-weight: 800; text-transform: uppercase; color: ${totalV > 0 ? '#991b1b' : '#166534'}; margin-bottom: 6px;">
@@ -288,6 +291,16 @@ const downloadCandidatePDF = (candidate: any, autoPrint = false) => {
               <div>Copy-Paste Events: <strong>${pr.copyPasteCount}</strong></div>
               <div>Exit Fullscreen: <strong>${pr.exitFullScreenCount}</strong></div>
             </div>
+            ${Array.isArray(vLogs) && vLogs.length > 0 ? `
+              <div style="margin-top: 10px; padding-top: 8px; border-top: 1px dashed #fca5a5; font-size: 11px; color: #7f1d1d;">
+                ${vLogs.map((v: any) => `
+                  <div style="margin-bottom: 6px;">
+                    <strong>[${escHtml(v.type)}]</strong> ${new Date(v.timestamp).toLocaleTimeString()} —
+                    <pre style="margin: 3px 0 0; white-space: pre-wrap; word-break: break-word; background: rgba(255,255,255,0.65); padding: 6px 8px; border-radius: 6px; font-family: monospace;">${escHtml(v.details)}</pre>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
           </div>
         `;
       }).join('')}
@@ -1962,18 +1975,20 @@ export default function Candidates({ token, user }: CandidatesProps) {
                                           <p style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 6 }}>
                                             Violation Event Log ({logs.length} events recorded)
                                           </p>
-                                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 120, overflowY: 'auto' }}>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 240, overflowY: 'auto' }}>
                                             {logs.map((v: any, vi: number) => (
-                                              <div key={vi} style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', display: 'flex', gap: 8, alignItems: 'center' }}>
-                                                <span style={{ fontWeight: 700, color: '#dc2626', fontFamily: 'monospace', flexShrink: 0 }}>
-                                                  {new Date(v.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                                                </span>
-                                                <span style={{ fontWeight: 800, background: 'rgba(220,38,38,0.1)', color: '#dc2626', padding: '1px 6px', borderRadius: 4, fontSize: '0.65rem' }}>
-                                                  {v.type}
-                                                </span>
-                                                <span style={{ color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                              <div key={vi} style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 8px', borderRadius: 8, background: v.type === 'COPY_PASTE' ? 'rgba(220,38,38,0.06)' : 'transparent', border: v.type === 'COPY_PASTE' ? '1px solid rgba(220,38,38,0.18)' : 'none' }}>
+                                                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                                  <span style={{ fontWeight: 700, color: '#dc2626', fontFamily: 'monospace', flexShrink: 0 }}>
+                                                    {new Date(v.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                                                  </span>
+                                                  <span style={{ fontWeight: 800, background: 'rgba(220,38,38,0.1)', color: '#dc2626', padding: '1px 6px', borderRadius: 4, fontSize: '0.65rem' }}>
+                                                    {v.type}
+                                                  </span>
+                                                </div>
+                                                <pre style={{ margin: 0, color: 'var(--text-primary)', fontSize: '0.7rem', fontFamily: v.type === 'COPY_PASTE' ? 'monospace' : 'inherit', whiteSpace: 'pre-wrap', wordBreak: 'break-word', background: v.type === 'COPY_PASTE' ? 'var(--bg-card)' : 'transparent', padding: v.type === 'COPY_PASTE' ? '6px 8px' : 0, borderRadius: 6, border: v.type === 'COPY_PASTE' ? '1px solid var(--border)' : 'none' }}>
                                                   {v.details}
-                                                </span>
+                                                </pre>
                                               </div>
                                             ))}
                                           </div>

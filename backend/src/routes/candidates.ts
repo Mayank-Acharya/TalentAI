@@ -59,6 +59,14 @@ router.get('/', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', 'I
             interview: {
               select: { title: true },
             },
+            plagiarismReport: {
+              select: {
+                tabSwitchCount: true,
+                copyPasteCount: true,
+                exitFullScreenCount: true,
+                violationsLog: true,
+              },
+            },
             answers: {
               select: {
                 id: true,

@@ -6,7 +6,7 @@ import {
   FileCode, Layers, RefreshCw, ArrowLeft, CheckCircle2, ChevronLeft,
   Mic, MicOff, Volume2, VolumeX, Globe, Send, MessageSquare, Monitor, MonitorOff, Eye
 } from 'lucide-react';
-import { useI18n, UI_LANGUAGES } from '../i18n/I18nContext';
+import { useI18n, UI_LANGUAGES, translateStructuredProblemAPI } from '../i18n/I18nContext';
 import NoraAvatar from '../components/NoraAvatar';
 import { speakNoraFemale, captureVideoFrameBase64 } from '../utils/noraMedia';
 
@@ -128,6 +128,8 @@ export default function Session({ token: propToken }: SessionProps) {
   // Plagiarism
   const [tabSwitches, setTabSwitches] = useState(0);
   const [copyPasteCount, setCopyPasteCount] = useState(0);
+  const [lastPastedText, setLastPastedText] = useState('');
+  const lastPasteRef = useRef<{ ts: number; text: string }>({ ts: 0, text: '' });
 
   // Submit states
   const [submittingAnswer, setSubmittingAnswer] = useState(false);
@@ -135,6 +137,14 @@ export default function Session({ token: propToken }: SessionProps) {
 
   // Nora AI & Multilingual Session States
   const [translatedMap, setTranslatedMap] = useState<Record<string, { title?: string; text?: string }>>({});
+  const [translatedStruct, setTranslatedStruct] = useState<{
+    qId: string;
+    lang: string;
+    title?: string;
+    text?: string;
+    examples?: any[];
+    constraints?: string[];
+  } | null>(null);
   const [translatingLang, setTranslatingLang] = useState(false);
   const [noraMessages, setNoraMessages] = useState<Array<{ role: 'nora' | 'candidate'; text: string; questionId?: string }>>([]);
   const [noraStatus, setNoraStatus] = useState<'IDLE' | 'SPEAKING' | 'LISTENING' | 'THINKING'>('IDLE');
@@ -350,25 +360,41 @@ export default function Session({ token: propToken }: SessionProps) {
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [flow, token]);
 
-  // 2b. Copy-paste plagiarism detection
+  const logCopyPasteViolation = async (rawText: string) => {
+    const pastedText = rawText || '';
+    const now = Date.now();
+    // Deduplicate Monaco onDidPaste + document paste firing for the same Ctrl+V
+    if (now - lastPasteRef.current.ts < 350 && (!pastedText || pastedText === lastPasteRef.current.text)) {
+      return;
+    }
+    lastPasteRef.current = { ts: now, text: pastedText };
+    setCopyPasteCount(prev => prev + 1);
+    if (pastedText.trim()) setLastPastedText(pastedText.slice(0, 300));
+    const snippet = pastedText.slice(0, 300);
+    const details = pastedText.length > 0
+      ? `Candidate pasted ${pastedText.length} characters:\n"${snippet}${pastedText.length > 300 ? '...' : ''}"`
+      : 'Candidate triggered paste shortcut';
+    try {
+      await fetch(`/api/sessions/plagiarism/${token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'COPY_PASTE',
+          details,
+        }),
+      });
+    } catch {}
+  };
+
+  // 2b. Copy-paste plagiarism detection (captures clipboard text across document inputs & Monaco)
   useEffect(() => {
     if (flow !== 'SANDBOX') return;
-    const handlePaste = async (e: ClipboardEvent) => {
-      const pastedText = e.clipboardData?.getData('text') || '';
-      setCopyPasteCount(prev => prev + 1);
-      try {
-        await fetch(`/api/sessions/plagiarism/${token}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: 'COPY_PASTE',
-            details: `Candidate pasted ${pastedText.length} characters: "${pastedText.slice(0, 100)}${pastedText.length > 100 ? '...' : ''}"`,
-          }),
-        });
-      } catch {}
+    const handlePaste = (e: ClipboardEvent) => {
+      const pastedText = e.clipboardData?.getData('text/plain') || e.clipboardData?.getData('text') || '';
+      logCopyPasteViolation(pastedText);
     };
-    document.addEventListener('paste', handlePaste);
-    return () => document.removeEventListener('paste', handlePaste);
+    document.addEventListener('paste', handlePaste, true);
+    return () => document.removeEventListener('paste', handlePaste, true);
   }, [flow, token]);
 
   // 3. Media & Proctoring Setup
@@ -562,6 +588,7 @@ export default function Session({ token: propToken }: SessionProps) {
     formData.append('answerText', answerText);
     formData.append('codeContent', codeContent);
     formData.append('codeLanguage', codeLanguage);
+    formData.append('uiLanguage', lang);
     if (recordedChunksRef.current.length > 0) {
       const videoBlob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
       formData.append('video', videoBlob, `session_${token}_q_${q.id}.webm`);
@@ -571,8 +598,6 @@ export default function Session({ token: propToken }: SessionProps) {
       await fetch(`/api/sessions/submit-answer/${token}`, { method: 'POST', body: formData });
       setSaveSuccessNotice(true);
       setTimeout(() => setSaveSuccessNotice(false), 2500);
-      // Continuous proctoring video sync
-      uploadContinuousVideo().catch(() => {});
       if (autoNext && currentIdx + 1 < session.interview.questions.length) {
         loadQuestion(currentIdx + 1);
       }
@@ -592,6 +617,7 @@ export default function Session({ token: propToken }: SessionProps) {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         try { mediaRecorderRef.current.requestData(); } catch {}
         try { mediaRecorderRef.current.stop(); } catch {}
+        await new Promise(resolve => setTimeout(resolve, 250));
       }
       setIsRecording(false);
 
@@ -615,33 +641,15 @@ export default function Session({ token: propToken }: SessionProps) {
   /* Derive Question & Test Cases */
   const currentQuestion = session?.interview?.questions?.[currentIdx];
 
-  // Prefer raw HTML from LeetCode for word-for-word display
-  const problemHtml = useMemo(() => {
-    const html = fetchedDetail?.htmlContent || '';
-    if (!html) return '';
-    return html
-      .replace(/LeetCode\s*#?\s*\d+/gi, '')
-      .replace(/\(LeetCode\)/gi, '')
-      .trim();
-  }, [fetchedDetail]);
+  const baseTitle =
+    cleanTitle(fetchedDetail?.title) ||
+    (currentQuestion?.title && !currentQuestion.title.includes('Algorithmic Challenge')
+      ? cleanTitle(currentQuestion.title)
+      : '') ||
+    cleanTitle(currentQuestion?.title || '') ||
+    'Coding Challenge';
 
-  // Fallback plain text when no HTML available (prefer localized translation when non-English)
-  const translatedQ = currentQuestion ? translatedMap[currentQuestion.id] : undefined;
-  const rawProblemText = (lang !== 'en' && translatedQ?.text)
-    ? translatedQ.text
-    : (!problemHtml && (fetchedDetail?.text || currentQuestion?.text)) || '';
-  const problemText = useMemo(() => {
-    if (!rawProblemText) return '';
-    return rawProblemText
-      .replace(/\s*[\(\[]?\s*(leetcode|codeforces|cp)\s*#?\s*\d+[a-z]?\d*[\)\]]?/gi, '')
-      .replace(/^Problem Statement:\s*.*?\n\n/gi, '')
-      .trim();
-  }, [rawProblemText]);
-
-  const problemDiagram = fetchedDetail?.diagram || currentQuestion?.diagram || '';
-  const problemOfficialUrl = fetchedDetail?.officialUrl || currentQuestion?.officialUrl || '';
-
-  const qExamples: any[] = useMemo(() => {
+  const baseExamples: any[] = useMemo(() => {
     const raw = fetchedDetail?.examples || currentQuestion?.examples;
     if (!raw) return [];
     let parsed: any[] = [];
@@ -654,7 +662,7 @@ export default function Session({ token: propToken }: SessionProps) {
     return parsed.filter((ex: any) => ex && (ex.input || ex.output));
   }, [currentQuestion, fetchedDetail]);
 
-  const qConstraints: string[] = useMemo(() => {
+  const baseConstraints: string[] = useMemo(() => {
     const raw = fetchedDetail?.constraints || currentQuestion?.constraints;
     if (!raw) return [];
     let parsed: any[] = [];
@@ -667,11 +675,90 @@ export default function Session({ token: propToken }: SessionProps) {
     return parsed.filter(Boolean);
   }, [currentQuestion, fetchedDetail]);
 
+  const basePlainText = useMemo(() => {
+    const txt = fetchedDetail?.text || currentQuestion?.text || '';
+    return txt
+      .replace(/\s*[\(\[]?\s*(leetcode|codeforces|cp)\s*#?\s*\d+[a-z]?\d*[\)\]]?/gi, '')
+      .replace(/^Problem Statement:\s*.*?\n\n/gi, '')
+      .trim();
+  }, [fetchedDetail?.text, currentQuestion?.text]);
+
+  // Translate full active question (statement, examples, constraints) whenever language or question changes
+  useEffect(() => {
+    if (!currentQuestion || lang === 'en' || !basePlainText) {
+      setTranslatedStruct(null);
+      return;
+    }
+    let cancelled = false;
+    setTranslatingLang(true);
+    translateStructuredProblemAPI({
+      cacheKey: `sess_${currentQuestion.id}_${basePlainText.length}`,
+      title: baseTitle,
+      text: basePlainText,
+      examples: baseExamples,
+      constraints: baseConstraints,
+      targetLanguage: lang,
+    })
+      .then((tr) => {
+        if (!cancelled && tr) {
+          setTranslatedStruct({
+            qId: currentQuestion.id,
+            lang,
+            title: tr.title || baseTitle,
+            text: tr.text || basePlainText,
+            examples: Array.isArray(tr.examples) && tr.examples.length > 0 ? tr.examples : baseExamples,
+            constraints: Array.isArray(tr.constraints) && tr.constraints.length > 0 ? tr.constraints : baseConstraints,
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setTranslatingLang(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentQuestion?.id, basePlainText, lang]);
+
+  const activeTranslated =
+    lang !== 'en' &&
+    translatedStruct?.qId === currentQuestion?.id &&
+    translatedStruct?.lang === lang
+      ? translatedStruct
+      : null;
+
+  // Prefer raw HTML from LeetCode in English; switch cleanly to translated structured text in other languages
+  const problemHtml = useMemo(() => {
+    if (lang !== 'en' && activeTranslated) return '';
+    const html = fetchedDetail?.htmlContent || '';
+    if (!html) return '';
+    return html
+      .replace(/LeetCode\s*#?\s*\d+/gi, '')
+      .replace(/\(LeetCode\)/gi, '')
+      .trim();
+  }, [fetchedDetail, lang, activeTranslated]);
+
+  const translatedQ = currentQuestion ? translatedMap[currentQuestion.id] : undefined;
+  const problemText =
+    (activeTranslated?.text) ||
+    (lang !== 'en' && translatedQ?.text) ||
+    basePlainText;
+  const displayTitle =
+    activeTranslated?.title ||
+    (lang !== 'en' && translatedQ?.title) ||
+    baseTitle;
+
+  const problemDiagram = fetchedDetail?.diagram || currentQuestion?.diagram || '';
+  const problemOfficialUrl = fetchedDetail?.officialUrl || currentQuestion?.officialUrl || '';
+
+  const qExamples: any[] = activeTranslated?.examples || baseExamples;
+  const qConstraints: string[] = activeTranslated?.constraints || baseConstraints;
+
   const optimalTime = fetchedDetail?.optimalTime || currentQuestion?.optimalTime;
   const optimalSpace = fetchedDetail?.optimalSpace || currentQuestion?.optimalSpace;
 
   const diffStyle = DIFF_STYLE[currentQuestion?.difficulty] || DIFF_STYLE.MEDIUM;
-  const timePercent = currentQuestion ? (timeLeft / currentQuestion.timeLimitSeconds) * 100 : 100;
+  const timePercent = currentQuestion ? (timeLeft / (currentQuestion.timeLimitSeconds || 900)) * 100 : 100;
   const timerColor = timePercent > 50 ? '#22c55e' : timePercent > 25 ? '#f59e0b' : '#ef4444';
 
   if (loading) {
@@ -754,8 +841,17 @@ export default function Session({ token: propToken }: SessionProps) {
               </div>
             )}
             {copyPasteCount > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'rgba(239,68,68,0.1)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.3)', padding: '4px 10px', borderRadius: 8, fontSize: '0.75rem', fontWeight: 700 }}>
-                <ShieldAlert style={{ width: 13, height: 13 }} /> Pastes: {copyPasteCount}
+              <div
+                title={lastPastedText ? `Last pasted snippet:\n${lastPastedText}` : 'Copy-paste logged for recruiter review'}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'rgba(239,68,68,0.1)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.3)', padding: '4px 10px', borderRadius: 8, fontSize: '0.75rem', fontWeight: 700, maxWidth: 260 }}
+              >
+                <ShieldAlert style={{ width: 13, height: 13, flexShrink: 0 }} />
+                <span>Pastes: {copyPasteCount}</span>
+                {lastPastedText && (
+                  <code style={{ fontSize: '0.66rem', background: 'rgba(239,68,68,0.15)', padding: '1px 5px', borderRadius: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 130 }}>
+                    {lastPastedText.replace(/\s+/g, ' ')}
+                  </code>
+                )}
               </div>
             )}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: themeVars.bgPanel, border: `1px solid ${themeVars.border}`, padding: '6px 14px', borderRadius: 10 }}>
@@ -861,9 +957,9 @@ export default function Session({ token: propToken }: SessionProps) {
           {/* LEFT: Complete Problem Description Pane */}
           <div style={{ width: '45%', borderRight: `1px solid ${themeVars.border}`, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
 
-            {/* Question Header & Navigation Toolbar */}
+            {/* Question Header & Top-Right Translation Toolbar */}
             <div style={{ padding: '12px 18px', borderBottom: `1px solid ${themeVars.border}`, background: themeVars.bgSecondary, flexShrink: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, gap: 8, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#2563eb', background: 'rgba(37,99,235,0.1)', padding: '2px 7px', borderRadius: 5 }}>
                     Q{currentIdx + 1} of {session.interview.questions.length}
@@ -873,13 +969,34 @@ export default function Session({ token: propToken }: SessionProps) {
                   </span>
                 </div>
 
-                <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 6, color: diffStyle.color, background: diffStyle.bg, border: `1px solid ${diffStyle.border}` }}>
-                  {currentQuestion.difficulty}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {/* Top-Right Question Translator */}
+                  <div data-no-translate="true" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: themeVars.bg, border: `1px solid ${themeVars.border}`, borderRadius: 8, padding: '2px 7px' }}>
+                    <Globe size={12} color="#2563eb" />
+                    <select
+                      aria-label="Translate Question Language"
+                      value={lang}
+                      onChange={e => handleSessionLanguageChange(e.target.value)}
+                      disabled={translatingLang}
+                      style={{ background: 'transparent', border: 'none', color: themeVars.text, fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', outline: 'none' }}
+                    >
+                      {UI_LANGUAGES.map(l => (
+                        <option key={l.code} value={l.code}>{l.flag} {l.nativeName}</option>
+                      ))}
+                    </select>
+                    {translatingLang && (
+                      <RefreshCw size={11} color="#2563eb" style={{ animation: 'spin 1s linear infinite' }} />
+                    )}
+                  </div>
+
+                  <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 6, color: diffStyle.color, background: diffStyle.bg, border: `1px solid ${diffStyle.border}` }}>
+                    {currentQuestion.difficulty}
+                  </span>
+                </div>
               </div>
 
-              <h3 style={{ fontWeight: 800, fontSize: '1.05rem', color: themeVars.text, lineHeight: 1.4, margin: '4px 0 0' }}>
-                {(lang !== 'en' && translatedQ?.title) || cleanTitle(fetchedDetail?.title) || (currentQuestion.title && !currentQuestion.title.includes('Algorithmic Challenge') ? cleanTitle(currentQuestion.title) : '') || cleanTitle(currentQuestion.title) || 'Coding Challenge'}
+              <h3 data-no-translate={lang !== 'en' && activeTranslated ? 'true' : undefined} style={{ fontWeight: 800, fontSize: '1.05rem', color: themeVars.text, lineHeight: 1.4, margin: '4px 0 0' }}>
+                {displayTitle}
               </h3>
             </div>
 
@@ -1023,7 +1140,7 @@ export default function Session({ token: propToken }: SessionProps) {
             {/* Scrollable Problem Body with Full LeetCode Statement */}
             <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 20 }}>
 
-              {/* Full Problem Description — renders LeetCode HTML if available, else plain text fallback */}
+              {/* Full Problem Description — renders translated plain text when non-English, else LeetCode HTML / plain fallback */}
               {problemHtml ? (
                 <div
                   className="lc-problem-body"
@@ -1036,6 +1153,7 @@ export default function Session({ token: propToken }: SessionProps) {
                 />
               ) : (
                 <div
+                  data-no-translate={lang !== 'en' && activeTranslated ? 'true' : undefined}
                   style={{
                     fontSize: '0.88rem',
                     color: themeVars.textSecondary,
@@ -1067,16 +1185,16 @@ export default function Session({ token: propToken }: SessionProps) {
                       <div style={{ background: themeVars.bgPanel, border: `1px solid ${themeVars.border}`, borderRadius: 10, padding: '12px 14px', fontFamily: 'monospace', fontSize: '0.8rem' }}>
                         <div style={{ marginBottom: 4 }}>
                           <span style={{ color: themeVars.textMuted, fontSize: '0.72rem', fontWeight: 700 }}>Input: </span>
-                          <span style={{ color: '#22c55e' }}>{ex.input}</span>
+                          <span data-no-translate="true" style={{ color: '#22c55e' }}>{ex.input}</span>
                         </div>
                         <div style={{ marginBottom: ex.explanation ? 4 : 0 }}>
                           <span style={{ color: themeVars.textMuted, fontSize: '0.72rem', fontWeight: 700 }}>Output: </span>
-                          <span style={{ color: '#2563eb' }}>{ex.output}</span>
+                          <span data-no-translate="true" style={{ color: '#2563eb' }}>{ex.output}</span>
                         </div>
                         {ex.explanation && (
                           <div style={{ marginTop: 6, paddingTop: 6, borderTop: `1px solid ${themeVars.border}` }}>
                             <span style={{ color: themeVars.textMuted, fontSize: '0.72rem', fontWeight: 700 }}>Explanation: </span>
-                            <span style={{ color: themeVars.textSecondary, fontSize: '0.78rem' }}>{ex.explanation}</span>
+                            <span data-no-translate={lang !== 'en' && activeTranslated ? 'true' : undefined} style={{ color: themeVars.textSecondary, fontSize: '0.78rem' }}>{ex.explanation}</span>
                           </div>
                         )}
                       </div>
@@ -1087,7 +1205,7 @@ export default function Session({ token: propToken }: SessionProps) {
 
               {/* Constraints */}
               {qConstraints.length > 0 && (
-                <div>
+                <div data-no-translate={lang !== 'en' && activeTranslated ? 'true' : undefined}>
                   <p style={{ fontSize: '0.78rem', fontWeight: 700, color: themeVars.text, marginBottom: 8 }}>Constraints:</p>
                   <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
                     {qConstraints.map((c: string, i: number) => (
@@ -1214,7 +1332,18 @@ export default function Session({ token: propToken }: SessionProps) {
                 value={codeContent}
                 onChange={val => setCodeContent(val || '')}
                 theme={themeVars.editorTheme}
-                onMount={(editor) => { editorRef.current = editor; }}
+                onMount={(editor) => {
+                  editorRef.current = editor;
+                  editor.onDidPaste((ev) => {
+                    try {
+                      const model = editor.getModel();
+                      const pasted = model ? model.getValueInRange(ev.range) : '';
+                      logCopyPasteViolation(pasted);
+                    } catch {
+                      logCopyPasteViolation('');
+                    }
+                  });
+                }}
                 options={{
                   fontSize: 14,
                   minimap: { enabled: false },
