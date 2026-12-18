@@ -1025,6 +1025,7 @@ router.post('/challenge/submit', async (req: AuthRequest, res: Response) => {
           optimalSpace: optSpace,
           optimalApproach: optApproach,
           referenceSolution: refSol,
+          uiLanguage: req.body?.uiLanguage ? String(req.body.uiLanguage) : undefined,
         });
         if (result) {
           aiEval = {
@@ -1192,6 +1193,7 @@ router.get('/challenge/result/:id', async (req: AuthRequest, res: Response) => {
           optimalSpace: optSpace,
           optimalApproach: optApproach,
           referenceSolution: refSol,
+          uiLanguage: typeof req.query?.uiLanguage === 'string' ? req.query.uiLanguage : undefined,
         });
       } catch (e) {}
     }

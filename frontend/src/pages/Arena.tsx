@@ -7,6 +7,7 @@ import {
   Image, AlertTriangle, Eye, Loader2, Hourglass, ExternalLink, Flame,
   UserCheck, MessageSquare, Send, Glasses, Copy
 } from 'lucide-react';
+import { useI18n, translateStructuredProblemAPI } from '../i18n/I18nContext';
 
 interface ArenaProps {
   token: string;
@@ -194,7 +195,10 @@ export default function Arena({ token }: ArenaProps) {
   const [isLoadingBattle, setIsLoadingBattle] = useState(false);
 
   // Battle / Challenge
+  const { lang: uiLang, langConfig } = useI18n();
   const [activeChallenge, setActiveChallenge] = useState<any>(null);
+  const [translatedChallenge, setTranslatedChallenge] = useState<any>(null);
+  const [translatingChallenge, setTranslatingChallenge] = useState(false);
   const [language, setLanguage] = useState('cpp');
   const [challengeCode, setChallengeCode] = useState(STARTER_TEMPLATES['cpp']);
   const prevChallengeIdRef = useRef<string | null>(null);
@@ -221,6 +225,44 @@ export default function Arena({ token }: ArenaProps) {
       prevChallengeIdRef.current = null;
     }
   }, [activeChallenge?.id, language]);
+
+  // Translate Arena challenge problem & constraints whenever UI language changes
+  useEffect(() => {
+    if (!activeChallenge || uiLang === 'en') {
+      setTranslatedChallenge(null);
+      setTranslatingChallenge(false);
+      return;
+    }
+    let cancelled = false;
+    setTranslatingChallenge(true);
+    translateStructuredProblemAPI({
+      cacheKey: `arena-${activeChallenge.id}`,
+      title: activeChallenge.questionTitle,
+      text: activeChallenge.questionText,
+      examples: activeChallenge.examples,
+      constraints: activeChallenge.constraints,
+      targetLanguage: uiLang,
+    })
+      .then((tr) => {
+        if (!cancelled && tr) {
+          setTranslatedChallenge({
+            id: activeChallenge.id,
+            lang: uiLang,
+            questionTitle: tr.title || activeChallenge.questionTitle,
+            questionText: tr.text || activeChallenge.questionText,
+            examples: Array.isArray(tr.examples) && tr.examples.length > 0 ? tr.examples : activeChallenge.examples,
+            constraints: Array.isArray(tr.constraints) && tr.constraints.length > 0 ? tr.constraints : activeChallenge.constraints,
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setTranslatingChallenge(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChallenge?.id, activeChallenge?.questionText, uiLang]);
 
   // Match result (when both submit or match completes)
   const [matchResult, setMatchResult] = useState<any>(null);
@@ -393,7 +435,7 @@ export default function Arena({ token }: ArenaProps) {
           });
         }
         if (!matchResult && !dismissedIds.includes(ch.id)) {
-          const rRes = await fetch(`/api/arena/challenge/result/${ch.id}`, { headers: headers() });
+          const rRes = await fetch(`/api/arena/challenge/result/${ch.id}?uiLanguage=${encodeURIComponent(uiLang)}`, { headers: headers() });
           if (rRes.ok) {
             const rData = await rRes.json();
             setMatchResult(rData);
@@ -483,6 +525,7 @@ export default function Arena({ token }: ArenaProps) {
             code: challengeCode,
             language,
             isCheating: true,
+            uiLanguage: uiLang,
           })
         }).then(r => r.json()).then(data => {
           if (data.success) {
@@ -507,6 +550,7 @@ export default function Arena({ token }: ArenaProps) {
             code: challengeCode,
             language,
             isCheating: true,
+            uiLanguage: uiLang,
           })
         }).then(r => r.json()).then(data => {
           if (data.success) {
@@ -674,6 +718,7 @@ export default function Arena({ token }: ArenaProps) {
           code: challengeCode,
           language,
           isCheating: false,
+          uiLanguage: uiLang,
         }),
       });
       const data = await res.json();
@@ -682,7 +727,7 @@ export default function Arena({ token }: ArenaProps) {
         setMySubmission({ score: data.score, eval: data.eval });
 
         if (data.matchCompleted || data.challenge?.status === 'COMPLETED') {
-          const rRes = await fetch(`/api/arena/challenge/result/${data.challenge?.id || activeChallenge.id}`, { headers: headers() });
+          const rRes = await fetch(`/api/arena/challenge/result/${data.challenge?.id || activeChallenge.id}?uiLanguage=${encodeURIComponent(uiLang)}`, { headers: headers() });
           if (rRes.ok) {
             const rData = await rRes.json();
             setMatchResult(rData);
@@ -1199,7 +1244,16 @@ export default function Arena({ token }: ArenaProps) {
               <span className="text-[10px] font-black px-3 py-1 rounded-full inline-flex items-center gap-1.5 border" style={{ background: 'rgba(239,68,68,0.1)', color: '#ef4444', borderColor: 'rgba(239,68,68,0.3)' }}>
                 <Swords className="w-3.5 h-3.5" /> 1v1 ARENA BATTLE — LIVE
               </span>
-              <h3 className="text-2xl font-black mt-2" style={{ color: 'var(--text-primary)' }}>{activeChallenge.questionTitle}</h3>
+              <h3 data-no-translate={uiLang !== 'en' ? 'true' : undefined} className="text-2xl font-black mt-2" style={{ color: 'var(--text-primary)' }}>
+                {(uiLang !== 'en' && translatedChallenge?.id === activeChallenge.id && translatedChallenge?.lang === uiLang)
+                  ? translatedChallenge.questionTitle
+                  : activeChallenge.questionTitle}
+              </h3>
+              {translatingChallenge && (
+                <span data-no-translate="true" className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full mt-1" style={{ background: 'rgba(59,130,246,0.12)', color: '#2563eb' }}>
+                  {langConfig.flag} Translating challenge...
+                </span>
+              )}
               <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>Difficulty: <strong style={{ color: '#f59e0b' }}>{activeChallenge.difficulty}</strong></p>
             </div>
             <div className="flex items-center gap-3">
@@ -1261,11 +1315,26 @@ export default function Arena({ token }: ArenaProps) {
               </div>
 
               {/* Full problem statement */}
-              <div className="text-sm leading-relaxed whitespace-pre-line" style={{ color: 'var(--text-primary)' }}>
-                {activeChallenge.questionText}
+              <div
+                data-no-translate={uiLang !== 'en' ? 'true' : undefined}
+                className="space-y-4"
+              >
+                <div className="text-sm leading-relaxed whitespace-pre-line" style={{ color: 'var(--text-primary)' }}>
+                  {(uiLang !== 'en' && translatedChallenge?.id === activeChallenge.id && translatedChallenge?.lang === uiLang)
+                    ? translatedChallenge.questionText
+                    : activeChallenge.questionText}
+                </div>
+                {renderExamples(
+                  (uiLang !== 'en' && translatedChallenge?.id === activeChallenge.id && translatedChallenge?.lang === uiLang)
+                    ? translatedChallenge.examples
+                    : activeChallenge.examples
+                )}
+                {renderConstraints(
+                  (uiLang !== 'en' && translatedChallenge?.id === activeChallenge.id && translatedChallenge?.lang === uiLang)
+                    ? translatedChallenge.constraints
+                    : activeChallenge.constraints
+                )}
               </div>
-              {renderExamples(activeChallenge.examples)}
-              {renderConstraints(activeChallenge.constraints)}
             </div>
 
             {/* Monaco Editor panel */}

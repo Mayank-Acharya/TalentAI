@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Lock, CheckCircle2, QrCode, ShieldCheck, Crown, 
-  Sparkles, ArrowRight, Copy, Check, AlertCircle, CreditCard, RefreshCw 
+  Copy, Check, AlertCircle, RefreshCw, Zap, Clock, Globe, ExternalLink
 } from 'lucide-react';
 
 interface TrialPaywallProps {
@@ -10,12 +10,22 @@ interface TrialPaywallProps {
   onNavigateLanding?: () => void;
 }
 
-export default function TrialPaywall({ onUnlockAsMaster, onPaymentSuccess, onNavigateLanding }: TrialPaywallProps) {
-  const [selectedPlan, setSelectedPlan] = useState<'STUDENT' | 'ORGANISATION'>('STUDENT');
+type PaywallPlan = 'STUDENT' | 'STUDENT_PRO' | 'ORGANISATION' | 'GLOBAL_GROWTH';
+
+const PAYWALL_PLANS: Array<{ id: PaywallPlan; label: string; inr: number; usd: number; tag: string; color: string }> = [
+  { id: 'STUDENT', label: 'Student Pass', inr: 199, usd: 5, tag: 'Personal Practice', color: '#2563eb' },
+  { id: 'STUDENT_PRO', label: 'Student Pro', inr: 499, usd: 12, tag: '180 Nora AI Mins', color: '#4f46e5' },
+  { id: 'ORGANISATION', label: 'Starter Org', inr: 1999, usd: 29, tag: 'Hiring & Proctoring', color: '#7c3aed' },
+  { id: 'GLOBAL_GROWTH', label: 'Global Growth', inr: 5999, usd: 79, tag: '10+ Languages + Copilot', color: '#059669' },
+];
+
+export default function TrialPaywall({ onUnlockAsMaster, onPaymentSuccess }: TrialPaywallProps) {
+  const [selectedPlan, setSelectedPlan] = useState<PaywallPlan>('STUDENT_PRO');
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [utrNumber, setUtrNumber] = useState('');
-  const [senderUpi, setSenderUpi] = useState('');
   const [submittingUpi, setSubmittingUpi] = useState(false);
+  const [submittingGateway, setSubmittingGateway] = useState(false);
+  const [isPendingVerification, setIsPendingVerification] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
@@ -25,19 +35,21 @@ export default function TrialPaywall({ onUnlockAsMaster, onPaymentSuccess, onNav
     upiName: 'MAYANK KUMAR ACHARYA',
     razorpayKeyId: '',
     razorpayEnabled: false,
+    dodoEnabled: false,
+    isProduction: false,
   });
 
   useEffect(() => {
     fetch('/api/billing/payment-config')
       .then(r => r.json())
       .then(data => {
-        if (data.upiId) setPaymentConfig(data);
+        if (data.upiId) setPaymentConfig(prev => ({ ...prev, ...data }));
       })
       .catch(() => {});
   }, []);
 
-  const planPrice = selectedPlan === 'STUDENT' ? 199 : 1999;
-  const planLabel = selectedPlan === 'STUDENT' ? 'Student Pro Pass (₹199/mo)' : 'Organisation Suite (₹1,999/mo)';
+  const currentPlanMeta = PAYWALL_PLANS.find(p => p.id === selectedPlan) || PAYWALL_PLANS[0];
+  const planPrice = currentPlanMeta.inr;
 
   // Generate UPI QR Code URL
   const upiUri = `upi://pay?pa=${encodeURIComponent(paymentConfig.upiId)}&pn=${encodeURIComponent(paymentConfig.upiName)}&am=${planPrice}&cu=INR&tn=${encodeURIComponent(selectedPlan + ' Subscription')}`;
@@ -49,34 +61,115 @@ export default function TrialPaywall({ onUnlockAsMaster, onPaymentSuccess, onNav
     setTimeout(() => setCopiedUpi(false), 2000);
   };
 
+  const handleDodoCheckout = async () => {
+    setError('');
+    setSuccessMsg('');
+    const token = localStorage.getItem('token') || '';
+    if (!token) {
+      setError('Please sign in first to complete international checkout.');
+      return;
+    }
+    setSubmittingGateway(true);
+    try {
+      const res = await fetch('/api/billing/create-dodo-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ plan: selectedPlan }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to start Dodo Payments checkout');
+      if (data.url && data.isLive) {
+        if (data.sessionId) localStorage.setItem('dodo_pending_session', data.sessionId);
+        window.location.href = data.url;
+        return;
+      }
+      const confirmRes = await fetch('/api/billing/confirm-dodo-payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ plan: selectedPlan, sessionId: data.sessionId }),
+      });
+      const confirmData = await confirmRes.json();
+      if (!confirmRes.ok) throw new Error(confirmData.error || 'Dodo sandbox confirmation failed');
+      setSuccessMsg(confirmData.message || 'Subscription activated! Reloading...');
+      localStorage.removeItem('talentai_demo_locked');
+      localStorage.removeItem('is_demo_guest');
+      setTimeout(() => {
+        if (onPaymentSuccess) onPaymentSuccess();
+        window.location.reload();
+      }, 1000);
+    } catch (err: any) {
+      setError(err.message || 'International checkout failed');
+    } finally {
+      setSubmittingGateway(false);
+    }
+  };
+
+  const handleCheckStatus = async () => {
+    setError('');
+    const token = localStorage.getItem('token') || '';
+    if (!token) return;
+    try {
+      const res = await fetch('/api/billing/subscription', {
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (data.isPaid) {
+        setIsPendingVerification(false);
+        setSuccessMsg('Payment approved! Unlocking full platform access...');
+        localStorage.removeItem('talentai_demo_locked');
+        localStorage.removeItem('is_demo_guest');
+        setTimeout(() => {
+          if (onPaymentSuccess) onPaymentSuccess();
+          window.location.reload();
+        }, 800);
+      } else {
+        setSuccessMsg('Still pending founder bank verification. Check again shortly.');
+      }
+    } catch {
+      setError('Could not check status.');
+    }
+  };
+
   const handleVerifyUpiPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
 
-    if (!utrNumber.trim() || utrNumber.trim().length < 6) {
-      setError('Please enter a valid 12-digit UPI Transaction ID / UTR from your payment app.');
+    const cleanUtr = utrNumber.trim().toUpperCase();
+    if (!/^[A-Z0-9]{10,22}$/.test(cleanUtr)) {
+      setError('Please enter a valid 10–22 character alphanumeric UPI Reference / UTR ID.');
+      return;
+    }
+
+    const token = localStorage.getItem('token') || '';
+    if (!token) {
+      setError('Please create an account or sign in before submitting a payment UTR.');
       return;
     }
 
     setSubmittingUpi(true);
     try {
-      const token = localStorage.getItem('token') || '';
       const res = await fetch('/api/billing/submit-upi-payment', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+          'Authorization': `Bearer ${token}`,
         },
         body: JSON.stringify({
           plan: selectedPlan,
-          utrNumber: utrNumber.trim(),
-          senderUpi: senderUpi.trim() || undefined,
+          utrNumber: cleanUtr,
         })
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Verification failed');
+
+      setUtrNumber('');
+      if (data.pendingVerification) {
+        setIsPendingVerification(true);
+        setSuccessMsg(data.message || `UTR ${cleanUtr} submitted and awaiting bank verification.`);
+        return;
+      }
 
       setSuccessMsg('Payment Submitted & Verified! Unlocking full platform access...');
       localStorage.removeItem('talentai_demo_locked');
@@ -130,33 +223,27 @@ export default function TrialPaywall({ onUnlockAsMaster, onPaymentSuccess, onNav
               </p>
               
               <div className="grid grid-cols-2 gap-2 mb-4">
-                <button
-                  type="button"
-                  onClick={() => setSelectedPlan('STUDENT')}
-                  className={`p-3 rounded-2xl border text-left transition-all ${selectedPlan === 'STUDENT' ? 'ring-2 ring-blue-500 shadow-md' : 'opacity-70'}`}
-                  style={{
-                    background: selectedPlan === 'STUDENT' ? 'rgba(37,99,235,0.12)' : 'var(--bg-secondary)',
-                    borderColor: selectedPlan === 'STUDENT' ? '#2563eb' : 'var(--border)',
-                  }}
-                >
-                  <p className="text-xs font-black" style={{ color: '#2563eb' }}>Student Pass</p>
-                  <p className="text-xl font-black mt-1" style={{ color: 'var(--text-primary)' }}>₹199<span className="text-[10px] font-normal" style={{ color: 'var(--text-muted)' }}>/mo</span></p>
-                  <p className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>Personal Practice</p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSelectedPlan('ORGANISATION')}
-                  className={`p-3 rounded-2xl border text-left transition-all ${selectedPlan === 'ORGANISATION' ? 'ring-2 ring-purple-500 shadow-md' : 'opacity-70'}`}
-                  style={{
-                    background: selectedPlan === 'ORGANISATION' ? 'rgba(124,58,237,0.12)' : 'var(--bg-secondary)',
-                    borderColor: selectedPlan === 'ORGANISATION' ? '#7c3aed' : 'var(--border)',
-                  }}
-                >
-                  <p className="text-xs font-black" style={{ color: '#7c3aed' }}>Org Suite</p>
-                  <p className="text-xl font-black mt-1" style={{ color: 'var(--text-primary)' }}>₹1,999<span className="text-[10px] font-normal" style={{ color: 'var(--text-muted)' }}>/mo</span></p>
-                  <p className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>Hiring & Proctoring</p>
-                </button>
+                {PAYWALL_PLANS.map((p) => {
+                  const active = selectedPlan === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setSelectedPlan(p.id)}
+                      className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${active ? 'ring-2 ring-indigo-500 shadow-md' : 'opacity-75 hover:opacity-100'}`}
+                      style={{
+                        background: active ? 'rgba(99,102,241,0.12)' : 'var(--bg-secondary)',
+                        borderColor: active ? p.color : 'var(--border)',
+                      }}
+                    >
+                      <p className="text-xs font-black" style={{ color: p.color }}>{p.label}</p>
+                      <p className="text-lg font-black mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                        ₹{p.inr.toLocaleString('en-IN')}<span className="text-[10px] font-normal" style={{ color: 'var(--text-muted)' }}> / ${p.usd}</span>
+                      </p>
+                      <p className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>{p.tag}</p>
+                    </button>
+                  );
+                })}
               </div>
 
               {/* What is Unlocked */}
@@ -267,13 +354,43 @@ export default function TrialPaywall({ onUnlockAsMaster, onPaymentSuccess, onNav
                 <button
                   type="submit"
                   disabled={submittingUpi}
-                  className="w-full py-3 rounded-xl font-black text-xs text-white shadow-lg flex items-center justify-center gap-2 transition-all"
+                  className="w-full py-3 rounded-xl font-black text-xs text-white shadow-lg flex items-center justify-center gap-2 transition-all cursor-pointer"
                   style={{ background: 'linear-gradient(135deg, #10b981, #059669)', color: '#ffffff' }}
                 >
                   {submittingUpi ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-                  <span>Submit UTR &amp; Unlock Account Instantly</span>
+                  <span>Submit UTR for Bank Verification</span>
                 </button>
               </form>
+
+              {isPendingVerification && (
+                <button
+                  type="button"
+                  onClick={handleCheckStatus}
+                  className="w-full mt-2 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  style={{ borderColor: '#f59e0b', color: '#f59e0b', background: 'rgba(245,158,11,0.08)' }}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Check Activation Status</span>
+                </button>
+              )}
+
+              {(paymentConfig.dodoEnabled || !paymentConfig.isProduction) && (
+                <button
+                  type="button"
+                  onClick={handleDodoCheckout}
+                  disabled={submittingGateway}
+                  className="w-full mt-2 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  style={{ borderColor: 'var(--border)', color: 'var(--text-primary)', background: 'var(--bg-secondary)' }}
+                >
+                  <Globe className="w-3.5 h-3.5 text-blue-500" />
+                  <span>
+                    {paymentConfig.dodoEnabled
+                      ? `Or Pay $${currentPlanMeta.usd} USD via Dodo Payments`
+                      : `Test Dodo Sandbox ($${currentPlanMeta.usd} USD)`}
+                  </span>
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+              )}
             </div>
           </div>
         </div>

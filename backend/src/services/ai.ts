@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { getLanguageConfig } from './i18n';
 
 // Initialize Gemini SDK if API key exists, otherwise run in Mock mode
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
@@ -7,8 +8,8 @@ let aiModel: any = null;
 if (GEMINI_API_KEY) {
   try {
     const ai = new GoogleGenerativeAI(GEMINI_API_KEY);
-    // Using gemini-2.5-flash as default medium model
-    aiModel = ai.getGenerativeModel({ model: 'gemini-2.5-flash' });
+    // Using gemini-3.5-flash as default model
+    aiModel = ai.getGenerativeModel({ model: 'gemini-3.5-flash' });
   } catch (error) {
     console.error('Failed to initialize Gemini AI API. Falling back to simulation mode.', error);
   }
@@ -50,6 +51,7 @@ export interface EvaluationOptions {
   constraints?: string[];
   expectedOutput?: string;
   referenceSolution?: string;
+  uiLanguage?: string;
 }
 
 export const evaluateAnswer = async (
@@ -116,8 +118,13 @@ Problem Constraints:
 ${constrList.map(c => `- ${c}`).join('\n')}
 ` : '';
 
+      const uiLangCfg = getLanguageConfig(opts.uiLanguage);
+      const langInstruction = uiLangCfg.code !== 'en'
+        ? `\nRESPONSE LANGUAGE: Write ALL natural-language fields ("feedback", "strengths", "weaknesses", "improvements", "optimalApproach", "comparisonSummary") naturally in ${uiLangCfg.name} (${uiLangCfg.nativeName}). Keep code identifiers, Big-O notation, and "referenceSolution" code syntax untouched.`
+        : '';
+
       const prompt = `
-You are a senior technical interviewer and competitive programming judge with 15+ years of experience at top tech companies. Critically and honestly evaluate the candidate's submission.
+You are a senior technical interviewer and competitive programming judge with 15+ years of experience at top tech companies. Critically and honestly evaluate the candidate's submission.${langInstruction}
 
 Problem Title: ${qTitle || 'Practice Problem'}
 Problem Type: ${qType}
@@ -1225,7 +1232,7 @@ function parseProjects(projectLines: string[], allLines: string[] = []): Project
 
 // ── Main Parsers ──────────────────────────────────────────────────────────────
 
-export const parseResume = async (resumeText: string): Promise<AIParsedResumeResult> => {
+export const parseResumeHeuristic = async (resumeText: string): Promise<AIParsedResumeResult> => {
   const { lines, sections } = extractResumeSections(resumeText);
   const contact = parseContactInfo(resumeText, sections.header);
   const categorizedSkills = parseDetailedSkills(resumeText, sections.skills);
@@ -1260,7 +1267,7 @@ export const parseResume = async (resumeText: string): Promise<AIParsedResumeRes
 /**
  * Genuine, honest, dynamic ATS Scoring Engine based on Desired Role
  */
-export const scoreResume = async (
+export const scoreResumeHeuristic = async (
   resumeText: string,
   jobTitle: string = 'Software Engineer',
   requiredSkills: string[] = []
@@ -1536,6 +1543,9 @@ export const scoreResume = async (
   };
 };
 
+export const parseResume = parseResumeHeuristic;
+export const scoreResume = scoreResumeHeuristic;
+
 export interface AIHintsOptions {
   title: string;
   text?: string;
@@ -1547,6 +1557,7 @@ export interface AIHintsOptions {
   optimalApproach?: string;
   guide?: string;
   codeSnippet?: string;
+  uiLanguage?: string;
 }
 
 export interface AIHintsResponse {
@@ -1563,9 +1574,13 @@ export const generateProblemHints = async (opts: AIHintsOptions): Promise<AIHint
 
   if (aiModel) {
     try {
+      const uiLangCfg = getLanguageConfig(opts.uiLanguage);
+      const hintLangRule = uiLangCfg.code !== 'en'
+        ? `\nRESPONSE LANGUAGE: Write hint1, hint2, hint3, hint4, AND the educational comments inside hint5 in ${uiLangCfg.name} (${uiLangCfg.nativeName}) while keeping executable ${langName} code syntax valid.`
+        : '';
       const prompt = `
 You are a senior competitive programmer and AI computer science coach.
-Generate 5 highly specific, accurate, and genuine problem-aware hints for the following problem:
+Generate 5 highly specific, accurate, and genuine problem-aware hints for the following problem:${hintLangRule}
 
 Problem Title: ${opts.title}
 Category: ${opts.category || 'DSA'}
@@ -1729,33 +1744,41 @@ function solution(input) {
   };
 };
 
-export interface DoraOptions {
+export interface NoraMentorOptions {
   problemTitle: string;
   problemText?: string;
   candidateCode?: string;
   language?: string;
   userMessage: string;
-  chatHistory?: Array<{ role: 'user' | 'dora'; text: string }>;
+  chatHistory?: Array<{ role: 'user' | 'nora' | 'dora'; text: string }>;
   modelProvider?: 'gemini' | 'qwen' | 'deepseek' | 'llama' | 'free';
   userApiKey?: string;
+  screenImageBase64?: string;
+  uiLanguage?: string;
 }
 
-export const askDoraAI = async (opts: DoraOptions): Promise<string> => {
+export const askNoraMentorAI = async (opts: NoraMentorOptions): Promise<string> => {
   const lang = (opts.language || 'cpp').toLowerCase();
   const langName = lang === 'cpp' ? 'C++17' : lang === 'python' ? 'Python 3' : lang === 'java' ? 'Java 17' : 'JavaScript';
   const userMsg = opts.userMessage || 'How do I build intuition for this problem?';
   const code = opts.candidateCode || '';
-  const provider = opts.modelProvider || 'qwen';
-  const activeApiKey = (opts.userApiKey || GEMINI_API_KEY || '').trim();
+  const activeApiKey = (opts.userApiKey || process.env.GEMINI_API_KEY || GEMINI_API_KEY || '').trim();
+  const provider = opts.modelProvider || (activeApiKey ? 'gemini' : 'qwen');
 
   const historyStr = (opts.chatHistory || [])
     .slice(-6)
-    .map(m => `${m.role === 'user' ? 'Student' : 'Dora'}: ${m.text}`)
+    .map(m => `${m.role === 'user' ? 'Student' : 'Nora'}: ${m.text}`)
     .join('\n');
 
+  const imgMatch = opts.screenImageBase64?.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  const uiLangCfg = getLanguageConfig(opts.uiLanguage);
+  const mentorLangRule = uiLangCfg.code !== 'en'
+    ? `\nRESPONSE LANGUAGE: Respond strictly and naturally in ${uiLangCfg.name} (${uiLangCfg.nativeName}). Keep code snippets, line numbers, and Big-O notation clear.`
+    : '';
+
   const socraticPrompt = `
-You are Dora, a warm, highly encouraging AI computer science tutor and Socratic coding assistant.
-Your goal is to guide the student step-by-step to build their own intuition without spoiling or giving the complete solution code at once.
+You are Nora, a knowledgeable, warm, senior female AI computer science mentor and Socratic coding coach.
+Your goal is to guide the student step-by-step to build their own intuition without spoiling or giving the complete solution code at once.${mentorLangRule}
 
 PROBLEM CONTEXT:
 Title: ${opts.problemTitle}
@@ -1773,6 +1796,7 @@ ${historyStr || 'No previous messages'}
 
 STUDENT'S EXACT QUESTION / PROMPT:
 "${userMsg}"
+${imgMatch ? '\nNOTE: A live screenshot of the student’s shared screen is attached. Inspect any visible code, compiler/terminal errors, or UI and reference it directly.' : ''}
 
 CRITICAL SOCRATIC GUIDANCE RULES:
 1. STRICT PROBLEM FOCUS: Focus EXCLUSIVELY on the current problem: "${opts.problemTitle}". Disregard any previous problem titles or specs if mentioned in chat history.
@@ -1783,23 +1807,29 @@ CRITICAL SOCRATIC GUIDANCE RULES:
 3. SCREEN & CODE VERIFICATION: Inspect the student's code above carefully line by line. Reference exact line numbers and code snippets from their editor.
 4. SOCRATIC INTUITION: Acknowledge what they got right first. Do NOT spoil the full answer or output complete working solution code at once.
 5. ADVISE ON NEXT SMALL CODE STEP: Guide them on 1 or 2 specific lines or variables to adjust next.
-6. CONCISE & WARM: Keep your reply under 140 words, formatted with warm tone and bullet points.
+6. CONCISE & WARM: Keep your reply under 140 words, formatted with warm, knowledgeable tone and bullet points.
 `;
 
-  // 1. If provider is Gemini and an API Key is available, use Gemini 2.5 Flash
-  if (provider === 'gemini' && activeApiKey) {
-    try {
-      const ai = new GoogleGenerativeAI(activeApiKey);
-      const customAiModel = ai.getGenerativeModel({ model: 'gemini-2.5-flash' });
-      const result = await customAiModel.generateContent(socraticPrompt);
-      const text = result.response.text();
-      if (text && text.trim()) return text.trim();
-    } catch (err) {
-      console.error('Gemini Dora AI error (falling back to free AI model):', err);
+  // 1. Use Gemini 3.5 Flash (fallback to gemini-3.5-flash-lite) whenever an API Key is configured
+  if ((provider === 'gemini' || activeApiKey) && activeApiKey) {
+    for (const modelName of ['gemini-3.5-flash', 'gemini-3.5-flash-lite']) {
+      try {
+        const ai = new GoogleGenerativeAI(activeApiKey);
+        const customAiModel = ai.getGenerativeModel({ model: modelName });
+        const parts: any[] = [{ text: socraticPrompt }];
+        if (imgMatch) {
+          parts.push({ inlineData: { mimeType: imgMatch[1], data: imgMatch[2] } });
+        }
+        const result = await customAiModel.generateContent(parts);
+        const text = result.response.text();
+        if (text && text.trim()) return text.trim();
+      } catch (err) {
+        console.error(`Gemini Nora Mentor (${modelName}) error:`, err);
+      }
     }
   }
 
-  // 2. Real Free AI Inference Models (Zero API key required!)
+  // 2. Real Free AI Inference Models (Zero API key fallback)
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 12000); // 12s timeout
@@ -1812,7 +1842,7 @@ CRITICAL SOCRATIC GUIDANCE RULES:
         messages: [
           {
             role: 'system',
-            content: 'You are Dora, a warm, highly encouraging AI Socratic computer science tutor and competitive programming coach. You MUST guide the student step-by-step with intuition, reviewing their Monaco editor code and line numbers directly. Keep responses concise under 150 words.'
+            content: 'You are Nora, a knowledgeable, warm senior female AI Socratic computer science mentor and competitive programming coach. Guide the student step-by-step with intuition, reviewing their Monaco editor code and line numbers directly. Keep responses concise under 150 words.'
           },
           {
             role: 'user',
@@ -1827,7 +1857,7 @@ CRITICAL SOCRATIC GUIDANCE RULES:
     if (res.ok) {
       const aiReply = await res.text();
       if (aiReply && aiReply.trim() && !aiReply.startsWith('{"error":') && !aiReply.startsWith('{}')) {
-        return aiReply.trim().replace(/^Dora:\s*/i, '');
+        return aiReply.trim().replace(/^(Nora|Dora):\s*/i, '');
       }
     }
   } catch (err) {
@@ -1835,10 +1865,12 @@ CRITICAL SOCRATIC GUIDANCE RULES:
   }
 
   // 3. Smart Offline Socratic Mentor response (if network fails)
-  return synthesizeDoraResponse(opts);
+  return synthesizeNoraResponse(opts);
 };
 
-const synthesizeDoraResponse = (opts: DoraOptions): string => {
+export const askDoraAI = askNoraMentorAI;
+
+const synthesizeNoraResponse = (opts: NoraMentorOptions): string => {
   const rawCode = opts.candidateCode || '';
   const userMsg = (opts.userMessage || '').trim();
   const lowerMsg = userMsg.toLowerCase();
@@ -1860,7 +1892,7 @@ const synthesizeDoraResponse = (opts: DoraOptions): string => {
       const trimmedLine = lineText.trim();
 
       if (!trimmedLine) {
-        return `🤖 **Dora AI**: You asked about **Line ${lineNum}**!
+        return `✦ **Nora AI**: You asked about **Line ${lineNum}**!
 
 Looking at your editor screen, **Line ${lineNum}** is currently empty.
 
@@ -1870,7 +1902,7 @@ Looking at your editor screen, **Line ${lineNum}** is currently empty.
       }
 
       if (trimmedLine.startsWith('//') || trimmedLine.startsWith('#') || trimmedLine.startsWith('/*')) {
-        return `🤖 **Dora AI**: You asked about **Line ${lineNum}**!
+        return `✦ **Nora AI**: You asked about **Line ${lineNum}**!
 
 **Code on Line ${lineNum}**:
 \`\`\`${lang}
@@ -1883,7 +1915,7 @@ ${lineText}
       }
 
       if (trimmedLine.includes('for') || trimmedLine.includes('while')) {
-        return `🤖 **Dora AI**: You asked about **Line ${lineNum}**!
+        return `✦ **Nora AI**: You asked about **Line ${lineNum}**!
 
 **Code on Line ${lineNum}**:
 \`\`\`${lang}
@@ -1897,7 +1929,7 @@ ${lineText}
       }
 
       if (trimmedLine.includes('if') || trimmedLine.includes('else')) {
-        return `🤖 **Dora AI**: You asked about **Line ${lineNum}**!
+        return `✦ **Nora AI**: You asked about **Line ${lineNum}**!
 
 **Code on Line ${lineNum}**:
 \`\`\`${lang}
@@ -1911,7 +1943,7 @@ ${lineText}
       }
 
       if (trimmedLine.includes('return')) {
-        return `🤖 **Dora AI**: You asked about **Line ${lineNum}**!
+        return `✦ **Nora AI**: You asked about **Line ${lineNum}**!
 
 **Code on Line ${lineNum}**:
 \`\`\`${lang}
@@ -1923,7 +1955,7 @@ ${lineText}
 - **Check Scope**: Verify that this return statement executes after your main loop finishes processing all elements, rather than exiting prematurely on the first iteration!`;
       }
 
-      return `🤖 **Dora AI**: You asked about **Line ${lineNum}**!
+      return `✦ **Nora AI**: You asked about **Line ${lineNum}**!
 
 **Code on Line ${lineNum}**:
 \`\`\`${lang}
@@ -1935,7 +1967,7 @@ ${lineText}
 - **Intuition Check**: This line sets up part of your algorithm logic. Think: how will this value change as your loop iterates through the problem input?
 - What would you like to add or modify on line ${lineNum}?`;
     } else {
-      return `🤖 **Dora AI**: You asked about **Line ${lineNum}**!
+      return `✦ **Nora AI**: You asked about **Line ${lineNum}**!
 
 **Editor Status**: Your Monaco editor currently has **${lines.length} lines** typed. Line ${lineNum} does not exist in your editor yet!
 
@@ -1947,7 +1979,7 @@ ${lineText}
 
   // 2. Full Code / Solution Request
   if (lowerMsg.includes('full code') || lowerMsg.includes('full sol') || lowerMsg.includes('give full') || lowerMsg.includes('solution') || lowerMsg.includes('give code')) {
-    return `🤖 **Dora AI**: I want to help you build the full solution yourself step-by-step!
+    return `✦ **Nora AI**: I want to help you build the full solution yourself step-by-step!
 
 **Algorithm Blueprint for ${title}**:
 1. **Input Setup**: Function parameters bring the input values directly into your scope.
@@ -1960,7 +1992,7 @@ Which of these 4 steps would you like to write in your editor first?`;
 
   // 3. Next Line / Modification Query
   if (lowerMsg.includes('modify') || lowerMsg.includes('next line') || lowerMsg.includes('closer') || lowerMsg.includes('what line') || lowerMsg.includes('what to do')) {
-    return `🤖 **Dora AI**: Looking at your editor screen (${lineCount} lines typed in ${langName}):
+    return `✦ **Nora AI**: Looking at your editor screen (${lineCount} lines typed in ${langName}):
 
 - **Current Line Count**: ${lineCount} lines typed.
 - **Recommended Focus**: Inspect line ${Math.max(1, lineCount - 1)} or add line ${lineCount + 1}.
@@ -1992,7 +2024,7 @@ What line would you like to write or verify next?`;
     }
 
     if (lastTypedLineIdx === -1) {
-      return `🤖 **Dora AI**: I inspected your screen code!
+      return `✦ **Nora AI**: I inspected your screen code!
 You currently have ${lineCount} lines typed in ${langName}, but no active code statements yet.
 
 **Let's start building**:
@@ -2000,7 +2032,7 @@ You currently have ${lineCount} lines typed in ${langName}, but no active code s
 2. Type it in your function and ask me to inspect line 1 or line 2!`;
     }
 
-    return `🤖 **Dora AI**: I inspected your updated Monaco screen (${lineCount} total lines typed in ${langName})!
+    return `✦ **Nora AI**: I inspected your updated Monaco screen (${lineCount} total lines typed in ${langName})!
 
 **Active Code Overview**:
 - **Latest Statement (Line ${lastTypedLineIdx})**: \`${lastTypedLineContent}\`
@@ -2017,7 +2049,7 @@ What specific line (e.g. ask "line ${lastTypedLineIdx}") would you like me to an
     lowerMsg.includes('stdin') ||
     lowerMsg.includes('parameter')
   ) {
-    return `🤖 **Dora AI**: Great question! In LeetCode/DSA problems on this platform, you **do NOT need to read input** using \`cin >>\` or \`input()\`.
+    return `✦ **Nora AI**: Great question! In LeetCode/DSA problems on this platform, you **do NOT need to read input** using \`cin >>\` or \`input()\`.
 
 **Here is how inputs work in ${langName}:**
 1. The input data (like arrays or numbers) is **passed directly as function parameters** into your function body!
@@ -2029,7 +2061,7 @@ Try declaring a variable (e.g. \`let count = 0;\` or \`int n = nums.size();\`) i
 
   // 4. Check if user asks how to start / first step
   if (lowerMsg.includes('start') || lowerMsg.includes('begin') || lowerMsg.includes('first step') || lowerMsg.includes('how to')) {
-    return `🤖 **Dora AI**: Let's build the starting intuition for **${title}** step-by-step!
+    return `✦ **Nora AI**: Let's build the starting intuition for **${title}** step-by-step!
 
 **Step 1 — Understand the Goal**:
 - We want to process the input array/values and return the optimal calculated result.
@@ -2044,7 +2076,7 @@ Try typing those lines in Monaco and type **"now see"** or **"line 5"**! I'll ve
   }
 
   // 5. Default Socratic Response referencing current editor code
-  return `🤖 **Dora AI**: You asked: "${opts.userMessage}"
+  return `✦ **Nora AI**: You asked: "${opts.userMessage}"
 
 Let's build the intuition for **${title}** together:
 1. **Input Parameters**: Inputs are passed directly into your function parameters automatically.

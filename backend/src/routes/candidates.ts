@@ -2,13 +2,15 @@ import { Router, Response } from 'express';
 import multer from 'multer';
 import crypto from 'crypto';
 import fs from 'fs';
-import zlib from 'zlib';
 import { prisma } from '../services/db';
 import { authenticateToken, requireRole, AuthRequest } from '../middleware/auth';
-import { parseResume, scoreResume } from '../services/ai';
+import { extractResumeDocument, parseRealResume, scoreRealResume } from '../services/resumeParser';
 
 const router = Router();
-const upload = multer({ dest: process.env.UPLOAD_DIR || 'uploads/' });
+const upload = multer({
+  dest: process.env.UPLOAD_DIR || 'uploads/',
+  limits: { fileSize: 12 * 1024 * 1024 },
+});
 
 // 1. List Candidates with search/filter
 router.get('/', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', 'INTERVIEWER', 'STUDENT']), async (req: AuthRequest, res: Response) => {
@@ -103,10 +105,10 @@ router.post('/', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER']),
       return res.status(400).json({ error: 'Candidate with this email already exists in your company' });
     }
 
-    // Call Mock AI parser on text if provided
+    // Parse resume text if provided
     let aiParsed = { summary: '', skills: [] as string[], experience: '', education: '' };
     if (resumeText) {
-      aiParsed = await parseResume(resumeText);
+      aiParsed = await parseRealResume({ text: resumeText });
     }
 
     const candidate = await prisma.candidate.create({
@@ -129,118 +131,7 @@ router.post('/', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER']),
   }
 });
 
-function cleanExtractedText(raw: string): string {
-  if (!raw) return '';
-  return raw
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    // Rejoin words broken across linebreaks with hyphens: e.g. "devel-\noper" -> "developer"
-    .replace(/([a-zA-Z]{2,})-\n\s*([a-zA-Z]{2,})/g, '$1$2')
-    // Remove non-printable control characters except whitespace
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, ' ')
-    // Normalize bullets
-    .replace(/[•*·▪▫►▸▶→–—]/g, '•')
-    // Normalize spaces
-    .replace(/[ \t]+/g, ' ')
-    // Collapse excess newlines
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-async function extractTextFromFile(buffer: Buffer, filename: string): Promise<string> {
-  const ext = filename.split('.').pop()?.toLowerCase() || '';
-
-  // 1. PDF File Parsing
-  if (ext === 'pdf') {
-    // Primary: pdf-parse (supports both v2 class and v1 function)
-    try {
-      const pdfModule = require('pdf-parse');
-      if (typeof pdfModule === 'function' && !pdfModule.PDFParse) {
-        const data = await pdfModule(buffer);
-        if (data && data.text && data.text.trim().length > 20) {
-          return cleanExtractedText(data.text);
-        }
-      } else {
-        const PDFClass = pdfModule.PDFParse || (typeof pdfModule === 'function' ? pdfModule : null);
-        if (PDFClass && typeof PDFClass === 'function') {
-          const parser = new PDFClass({ data: buffer });
-          const data = await parser.getText();
-          await parser.destroy().catch(() => {});
-          if (data && data.text && data.text.trim().length > 20) {
-            return cleanExtractedText(data.text);
-          }
-        }
-      }
-    } catch (pdfErr) {
-      console.warn('pdf-parse primary extraction failed, trying deep stream extraction:', pdfErr);
-    }
-
-    // Secondary Fallback: Scan PDF streams with FlateDecode decompression
-    try {
-      const raw = buffer.toString('binary');
-      let combinedStreamText = '';
-
-      const streamRegex = /stream[\r\n]+([\s\S]*?)[\r\n]+endstream/g;
-      let match;
-      while ((match = streamRegex.exec(raw)) !== null) {
-        const streamData = Buffer.from(match[1], 'binary');
-        let decompressed: Buffer | null = null;
-        try {
-          decompressed = zlib.inflateSync(streamData);
-        } catch {
-          try {
-            decompressed = zlib.inflateRawSync(streamData);
-          } catch {}
-        }
-
-        const textToScan = decompressed ? decompressed.toString('utf8') : streamData.toString('latin1');
-        const btBlocks = textToScan.match(/BT[\s\S]*?ET/g) || [];
-        for (const block of btBlocks) {
-          const tjMatches = block.match(/\(([^()]*)\)\s*T[jJ]/g) || [];
-          for (const tj of tjMatches) {
-            const str = tj.replace(/^\(/, '').replace(/\)\s*T[jJ]$/, '').trim();
-            if (str) combinedStreamText += str + ' ';
-          }
-          const arrayMatches = block.match(/\[([^\]]*)\]\s*TJ/g) || [];
-          for (const arr of arrayMatches) {
-            const subStrs = arr.match(/\(([^()]*)\)/g) || [];
-            const joined = subStrs.map(s => s.slice(1, -1)).join('');
-            if (joined.trim()) combinedStreamText += joined.trim() + ' ';
-          }
-          combinedStreamText += '\n';
-        }
-      }
-
-      if (combinedStreamText.trim().length > 30) {
-        return cleanExtractedText(combinedStreamText);
-      }
-    } catch (streamErr) {
-      console.warn('PDF stream extraction fallback error:', streamErr);
-    }
-  }
-
-  // 2. DOCX / DOC parsing: Word XML tags <w:t>...</w:t>
-  if (ext === 'docx' || ext === 'doc') {
-    try {
-      const rawStr = buffer.toString('utf8');
-      const wordTags = rawStr.match(/<w:t[^>]*>([^<]+)<\/w:t>/g) || [];
-      if (wordTags.length > 0) {
-        const docxText = wordTags.map(t => t.replace(/<[^>]+>/g, '')).join(' ');
-        if (docxText.trim().length > 20) return cleanExtractedText(docxText);
-      }
-    } catch {}
-  }
-
-  // 3. Plain text / Markdown / Source text files
-  const plainText = buffer.toString('utf8').replace(/[^\x20-\x7E\t\n\r]/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
-  if (plainText.length > 20) {
-    return cleanExtractedText(plainText);
-  }
-
-  return filename.replace(/[-_.]/g, ' ');
-}
-
-// 3. Upload Resume File & Parse it
+// 3. Upload Resume File & Parse it (Real Multi-Format Extraction + Gemini AI ATS)
 router.post('/upload-resume', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', 'STUDENT']), upload.single('resume'), async (req: AuthRequest, res: Response) => {
   const file = req.file;
 
@@ -249,29 +140,46 @@ router.post('/upload-resume', authenticateToken, requireRole(['COMPANY_ADMIN', '
   }
 
   try {
-    let extractedText = '';
-    if (file && fs.existsSync(file.path)) {
-      const buffer = fs.readFileSync(file.path);
-      extractedText = await extractTextFromFile(buffer, file.originalname);
-      try { fs.unlinkSync(file.path); } catch (e) {}
-    } else {
-      extractedText = file.originalname.replace(/[-_.]/g, ' ');
+    const buffer = fs.readFileSync(file.path);
+    const doc = await extractResumeDocument(buffer, file.originalname, file.mimetype);
+
+    if (!doc.text && !doc.needsMultimodalFallback) {
+      return res.status(422).json({
+        error: 'Could not extract readable text from this file. Please upload a valid PDF, DOCX, TXT, or clear image resume.',
+      });
     }
 
-    const jobTitle = req.body.jobTitle || 'Software Engineer';
+    const jobTitle = String(req.body.jobTitle || 'Software Engineer').trim() || 'Software Engineer';
+    const jobDescription = String(req.body.jobDescription || '').trim();
+    const rawRequired = req.body.requiredSkills;
+    const requiredSkills = Array.isArray(rawRequired)
+      ? rawRequired.map(String)
+      : typeof rawRequired === 'string' && rawRequired.trim()
+      ? rawRequired.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
 
-    // Parse via AI / Multi-section Segregator
-    const aiParsed = await parseResume(extractedText);
-    
-    // Get actual genuine ATS score based on desired role
-    const scoreResult = await scoreResume(extractedText, jobTitle, []);
+    const aiParsed = await parseRealResume({
+      text: doc.text,
+      fileBuffer: doc.needsMultimodalFallback || doc.mimeType === 'application/pdf' ? buffer : undefined,
+      mimeType: doc.mimeType,
+      extractionMethod: doc.method,
+    });
 
-    // Derive candidate name
-    const cleanFileName = file.originalname.replace(/\.(pdf|docx|doc|txt)$/i, '').replace(/[-_()0-9]/g, ' ').trim();
+    const scoreResult = await scoreRealResume({
+      resumeText: aiParsed.extractedText,
+      parsedResume: aiParsed,
+      jobTitle,
+      jobDescription,
+      requiredSkills,
+      extractionMethod: aiParsed.extractionMethod,
+    });
+
+    const cleanFileName = file.originalname.replace(/\.(pdf|docx|doc|txt|png|jpg|jpeg|webp)$/i, '').replace(/[-_()0-9]/g, ' ').trim();
     const fallbackName = cleanFileName.length > 3 ? cleanFileName : 'Applicant';
-    const finalCandidateName = aiParsed.contact.name && aiParsed.contact.name !== 'Candidate' 
-      ? aiParsed.contact.name 
-      : fallbackName;
+    const finalCandidateName =
+      aiParsed.contact.name && aiParsed.contact.name !== 'Candidate' && aiParsed.contact.name !== 'Not specified'
+        ? aiParsed.contact.name
+        : fallbackName;
 
     return res.json({
       success: true,
@@ -279,8 +187,9 @@ router.post('/upload-resume', authenticateToken, requireRole(['COMPANY_ADMIN', '
       originalName: file.originalname,
       parsed: {
         name: finalCandidateName,
-        email: aiParsed.contact.email || (req.user?.email || 'applicant@example.com'),
-        phone: aiParsed.contact.phone || '+1 (555) 234-5678',
+        email: aiParsed.contact.email || '',
+        phone: aiParsed.contact.phone || '',
+        location: aiParsed.location || null,
         links: aiParsed.contact.links || [],
         skills: aiParsed.skills,
         categorizedSkills: aiParsed.categorizedSkills,
@@ -291,25 +200,87 @@ router.post('/upload-resume', authenticateToken, requireRole(['COMPANY_ADMIN', '
         educationList: aiParsed.educationList,
         projects: aiParsed.projects,
         certifications: aiParsed.certifications,
-        extractedText: extractedText.slice(0, 10000),
+        totalExperienceYears: aiParsed.totalExperienceYears,
+        extractionMethod: aiParsed.extractionMethod,
+        parsedByAI: aiParsed.parsedByAI,
+        extractedText: aiParsed.extractedText.slice(0, 20000),
       },
-      atsResult: scoreResult
+      atsResult: scoreResult,
     });
   } catch (error: any) {
     console.error('Upload resume error:', error);
-    return res.status(500).json({ error: error.message || 'Internal server error' });
+    const status = error.message?.includes('Could not extract readable text') ? 422 : 500;
+    return res.status(status).json({ error: error.message || 'Internal server error' });
+  } finally {
+    if (file?.path && fs.existsSync(file.path)) {
+      try { fs.unlinkSync(file.path); } catch {}
+    }
   }
 });
 
-// 3b. Re-evaluate ATS Score for Desired Role without re-uploading
+// 3a. Parse & Score Pasted Resume Text directly
+router.post('/parse-text', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', 'STUDENT']), async (req: AuthRequest, res: Response) => {
+  const { resumeText, jobTitle, jobDescription, requiredSkills } = req.body;
+  if (!resumeText || String(resumeText).trim().length < 40) {
+    return res.status(400).json({ error: 'Please paste at least 40 characters of actual resume text.' });
+  }
+
+  try {
+    const cleanText = String(resumeText).trim();
+    const aiParsed = await parseRealResume({ text: cleanText, extractionMethod: 'plain-text' });
+    const scoreResult = await scoreRealResume({
+      resumeText: aiParsed.extractedText,
+      parsedResume: aiParsed,
+      jobTitle: jobTitle || 'Software Engineer',
+      jobDescription: jobDescription || '',
+      requiredSkills: Array.isArray(requiredSkills) ? requiredSkills : [],
+      extractionMethod: 'pasted-text',
+    });
+
+    return res.json({
+      success: true,
+      parsed: {
+        name: aiParsed.contact.name && aiParsed.contact.name !== 'Candidate' ? aiParsed.contact.name : 'Candidate',
+        email: aiParsed.contact.email || '',
+        phone: aiParsed.contact.phone || '',
+        location: aiParsed.location || null,
+        links: aiParsed.contact.links || [],
+        skills: aiParsed.skills,
+        categorizedSkills: aiParsed.categorizedSkills,
+        summary: aiParsed.summary,
+        experience: aiParsed.experience,
+        experienceList: aiParsed.experienceList,
+        education: aiParsed.education,
+        educationList: aiParsed.educationList,
+        projects: aiParsed.projects,
+        certifications: aiParsed.certifications,
+        totalExperienceYears: aiParsed.totalExperienceYears,
+        extractionMethod: 'pasted-text',
+        parsedByAI: aiParsed.parsedByAI,
+        extractedText: aiParsed.extractedText.slice(0, 20000),
+      },
+      atsResult: scoreResult,
+    });
+  } catch (err: any) {
+    console.error('Parse resume text error:', err);
+    return res.status(500).json({ error: 'Failed to parse resume text: ' + err.message });
+  }
+});
+
+// 3b. Re-evaluate ATS Score for Desired Role / Job Description without re-uploading
 router.post('/score-text', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', 'STUDENT']), async (req: AuthRequest, res: Response) => {
-  const { resumeText, jobTitle, requiredSkills } = req.body;
-  if (!resumeText || !resumeText.trim()) {
+  const { resumeText, jobTitle, jobDescription, requiredSkills } = req.body;
+  if (!resumeText || !String(resumeText).trim()) {
     return res.status(400).json({ error: 'Resume text is required for ATS scoring' });
   }
 
   try {
-    const scoreResult = await scoreResume(resumeText, jobTitle || 'Software Engineer', requiredSkills || []);
+    const scoreResult = await scoreRealResume({
+      resumeText: String(resumeText),
+      jobTitle: jobTitle || 'Software Engineer',
+      jobDescription: jobDescription || '',
+      requiredSkills: Array.isArray(requiredSkills) ? requiredSkills : [],
+    });
     return res.json({ success: true, atsResult: scoreResult });
   } catch (err: any) {
     console.error('Score resume text error:', err);
@@ -500,7 +471,12 @@ router.post('/:id/score-resume', authenticateToken, requireRole(['COMPANY_ADMIN'
     const jt = jobTitle || candidate.jobTitle || 'Software Engineer';
     const skills = Array.isArray(requiredSkills) ? requiredSkills : [];
 
-    const result = await scoreResume(resumeText, jt, skills);
+    const result = await scoreRealResume({
+      resumeText,
+      jobTitle: jt,
+      jobDescription: req.body.jobDescription || '',
+      requiredSkills: skills,
+    });
 
     // Persist the score
     await prisma.candidate.update({
@@ -641,7 +617,7 @@ router.put('/evaluations/:evalId/override', authenticateToken, requireRole(['COM
 router.post('/:id/send-decision-email', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER']), async (req: AuthRequest, res: Response) => {
   const { id } = req.params;
   const companyId = req.user?.companyId!;
-  const { decision, subject, message } = req.body;
+  const { decision, subject, message, language } = req.body;
 
   if (!decision || (decision !== 'SELECTED' && decision !== 'REJECTED')) {
     return res.status(400).json({ error: 'Valid decision ("SELECTED" or "REJECTED") is required' });
@@ -686,6 +662,7 @@ router.post('/:id/send-decision-email', authenticateToken, requireRole(['COMPANY
       jobTitle: candidate.jobTitle || 'Software Engineer',
       subject,
       messageText: message,
+      language: language || candidate.company?.defaultLanguage || 'en',
     });
 
     return res.json({

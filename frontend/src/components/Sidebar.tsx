@@ -2,8 +2,9 @@ import React, { useState } from 'react';
 import {
   LayoutDashboard, Video, HelpCircle, Users, FileText,
   CreditCard, Settings, LogOut, Brain, ChevronLeft, ChevronRight,
-  Sparkles, Sun, Moon, Swords, Calendar, Crown, Clock, ArrowRight,
+  Sparkles, Sun, Moon, Swords, Calendar, Crown, Clock, ArrowRight, Globe,
 } from 'lucide-react';
+import { useI18n, UI_LANGUAGES } from '../i18n/I18nContext';
 
 interface SidebarProps {
   activeTab: string;
@@ -19,19 +20,11 @@ interface SidebarProps {
   onUpgradeClick?: () => void;
 }
 
-const defaultMenuItems = [
-  { id: 'dashboard',     label: 'Dashboard',     icon: LayoutDashboard },
-  { id: 'interviews',    label: 'Interviews',     icon: Video },
-  { id: 'candidates',    label: 'Candidates',     icon: Users },
-  { id: 'resume-parser', label: 'Resume Parser',  icon: FileText },
-  { id: 'billing',       label: 'Billing',        icon: CreditCard },
-  { id: 'settings',      label: 'Settings',       icon: Settings },
-];
-
 export default function Sidebar({
   activeTab, onTabChange, user, company, onLogout, isDark, onToggleDark,
   isPaid = false, isMasterOwner = false, trialRemainingText = '', onUpgradeClick
 }: SidebarProps) {
+  const { lang, setLang, t, isTranslatingUI } = useI18n();
   const [collapsed, setCollapsed] = useState(false);
   const [studentPoints, setStudentPoints] = useState<number>(() => {
     try {
@@ -63,15 +56,22 @@ export default function Sidebar({
 
   const menuItems = user?.role === 'STUDENT'
     ? [
-        { id: 'questions',     label: 'Practice Bank', icon: HelpCircle },
-        { id: 'tracker',       label: 'Solved & Calendar Tracker', icon: Calendar },
-        { id: 'arena',         label: '1v1 Arena & Leaderboard', icon: Swords },
-        { id: 'candidates',    label: 'Performance & Reviews', icon: Users },
-        { id: 'resume-parser', label: 'Resume Parser',  icon: FileText },
-        { id: 'billing',       label: 'Plans & Student Pass', icon: CreditCard },
-        { id: 'settings',      label: 'Settings',       icon: Settings },
+        { id: 'questions',     label: t('nav.practiceBank'), icon: HelpCircle },
+        { id: 'tracker',       label: t('nav.tracker'), icon: Calendar },
+        { id: 'arena',         label: t('nav.arena'), icon: Swords },
+        { id: 'candidates',    label: t('nav.reviews'), icon: Users },
+        { id: 'resume-parser', label: t('nav.resumeParser'),  icon: FileText },
+        { id: 'billing',       label: t('nav.plans'), icon: CreditCard },
+        { id: 'settings',      label: t('nav.settings'), icon: Settings },
       ]
-    : defaultMenuItems;
+    : [
+        { id: 'dashboard',     label: t('nav.dashboard'),     icon: LayoutDashboard },
+        { id: 'interviews',    label: t('nav.interviews'),    icon: Video },
+        { id: 'candidates',    label: t('nav.candidates'),    icon: Users },
+        { id: 'resume-parser', label: t('nav.resumeParser'),  icon: FileText },
+        { id: 'billing',       label: t('nav.billing'),       icon: CreditCard },
+        { id: 'settings',      label: t('nav.settings'),      icon: Settings },
+      ];
 
   const initials = user?.name
     ? user.name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase()
@@ -243,7 +243,7 @@ export default function Sidebar({
                     }}
                   />
                   {!collapsed && (
-                    <span style={{
+                    <span data-no-translate="true" style={{
                       overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                       color: isActive
                         ? (isDark ? '#93c5fd' : '#1d4ed8')
@@ -266,8 +266,31 @@ export default function Sidebar({
         </div>
       </div>
 
-      {/* ── BOTTOM: Theme toggle + User + Logout ──────── */}
+      {/* ── BOTTOM: Language + Theme toggle + User + Logout ──────── */}
       <div style={{ borderTop: '1px solid var(--border)', padding: '12px 10px', flexShrink: 0 }}>
+        {/* International Language Selector */}
+        {!collapsed && (
+          <div style={{ padding: '6px 10px', marginBottom: 6, borderRadius: 10, background: 'var(--bg-hover)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Globe className={isTranslatingUI ? 'animate-spin' : ''} style={{ width: 13, height: 13, color: 'var(--brand)', flexShrink: 0 }} />
+            <select
+              data-no-translate="true"
+              value={lang}
+              onChange={(e) => setLang(e.target.value)}
+              title={t('nav.language')}
+              style={{
+                flex: 1, background: 'transparent', border: 'none', color: 'var(--text-primary)',
+                fontSize: '0.73rem', fontWeight: 700, outline: 'none', cursor: 'pointer',
+              }}
+            >
+              {UI_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code} style={{ background: 'var(--bg-card)', color: 'var(--text-primary)' }}>
+                  {l.flag} {l.nativeName}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {/* Theme toggle */}
         <div
           style={{
@@ -286,7 +309,7 @@ export default function Sidebar({
                 : <Sun style={{ width: 13, height: 13, color: '#ca8a04' }} />
               }
               <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-                {isDark ? 'Dark' : 'Light'} mode
+                {isDark ? 'Dark mode' : 'Light mode'}
               </span>
             </div>
           )}
@@ -394,7 +417,7 @@ export default function Sidebar({
             return (
               <>
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <p style={{
+                  <p data-no-translate="true" style={{
                     fontSize: '0.78rem', fontWeight: 700, margin: 0,
                     color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   }}>
@@ -439,7 +462,7 @@ export default function Sidebar({
           }}
         >
           <LogOut style={{ width: 16, height: 16, flexShrink: 0 }} />
-          {!collapsed && <span>Log Out</span>}
+          {!collapsed && <span data-no-translate="true">{t('nav.signOut')}</span>}
         </button>
       </div>
     </aside>

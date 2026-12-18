@@ -19,6 +19,7 @@ import judgeRouter from './routes/judge';
 import questionbankRouter from './routes/questionbank';
 import studentRouter from './routes/student';
 import arenaRouter from './routes/arena';
+import noraRouter from './routes/nora';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -26,8 +27,13 @@ const PORT = process.env.PORT || 5000;
 // Enable CORS
 app.use(cors());
 
-// Parse JSON payloads
-app.use(express.json());
+// Parse JSON payloads (10mb limit for screen vision frames; preserve rawBody for Dodo Standard Webhooks)
+app.use(express.json({
+  limit: '10mb',
+  verify: (req: any, _res, buf) => {
+    req.rawBody = buf;
+  },
+}));
 
 // Ensure upload directory exists
 const uploadDir = process.env.UPLOAD_DIR || './uploads';
@@ -61,6 +67,7 @@ app.use('/api/judge', judgeRouter);
 app.use('/api/question-bank', questionbankRouter);
 app.use('/api/student', studentRouter);
 app.use('/api/arena', arenaRouter);
+app.use('/api/nora', noraRouter);
 
 // Basic health check endpoint
 app.get('/', (req, res) => {

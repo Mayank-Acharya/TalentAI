@@ -31,6 +31,8 @@ const DESIGNATION_PRESETS = [
 
 export default function ResumeParser({ token }: ResumeParserProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [inputMode, setInputMode] = useState<'file' | 'text'>('file');
+  const [pastedText, setPastedText] = useState('');
   const [loading, setLoading] = useState(false);
   const [reScoring, setReScoring] = useState(false);
   const [progressPercent, setProgressPercent] = useState(0);
@@ -42,13 +44,15 @@ export default function ResumeParser({ token }: ResumeParserProps) {
   const [error, setError] = useState('');
 
   const [jobTitle, setJobTitle] = useState('Software Engineer');
-  const [activeTab, setActiveTab] = useState<'ats' | 'skills' | 'experience' | 'education' | 'projects'>('ats');
+  const [jobDescription, setJobDescription] = useState('');
+  const [activeTab, setActiveTab] = useState<'ats' | 'skills' | 'experience' | 'education' | 'projects' | 'raw'>('ats');
   const [copied, setCopied] = useState(false);
 
   const handleReScore = async (targetRole?: string) => {
     const roleToScore = targetRole || jobTitle;
     if (!parsedResult?.extractedText) return;
     setReScoring(true);
+    setError('');
     try {
       const res = await fetch('/api/candidates/score-text', {
         method: 'POST',
@@ -59,6 +63,7 @@ export default function ResumeParser({ token }: ResumeParserProps) {
         body: JSON.stringify({
           resumeText: parsedResult.extractedText,
           jobTitle: roleToScore,
+          jobDescription,
         }),
       });
 
@@ -66,6 +71,8 @@ export default function ResumeParser({ token }: ResumeParserProps) {
       if (res.ok && data.atsResult) {
         setAtsScore(data.atsResult.overallScore);
         setAtsBreakdown(data.atsResult);
+      } else if (!res.ok) {
+        setError(data.error || 'Failed to re-score resume');
       }
     } catch (err) {
       console.error('Failed to re-score ATS:', err);
@@ -93,39 +100,60 @@ export default function ResumeParser({ token }: ResumeParserProps) {
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedFile) return;
+    if (inputMode === 'file' && !selectedFile) return;
+    if (inputMode === 'text' && pastedText.trim().length < 40) {
+      setError('Please paste at least 40 characters of actual resume content.');
+      return;
+    }
 
     setLoading(true);
     setError('');
-    setProgressPercent(15);
-    setCurrentStage('Extracting document text stream & OCR...');
+    setProgressPercent(20);
+    setCurrentStage(
+      inputMode === 'file'
+        ? 'Extracting real document text & layout from file...'
+        : 'Reading pasted resume text...'
+    );
     setParsedResult(null);
     setAtsScore(null);
     setAtsBreakdown(null);
 
-    const formData = new FormData();
-    formData.append('resume', selectedFile);
-    formData.append('jobTitle', jobTitle);
-
-    // Simulated snappy progress steps during fetch
     const step1 = setTimeout(() => {
-      setProgressPercent(45);
-      setCurrentStage('Segregating essential entities (skills, experience, education)...');
-    }, 400);
+      setProgressPercent(50);
+      setCurrentStage('AI Parser extracting contact, skills, experience, education & projects...');
+    }, 600);
 
     const step2 = setTimeout(() => {
-      setProgressPercent(75);
-      setCurrentStage(`Aligning keyword taxonomy with ${jobTitle}...`);
-    }, 800);
+      setProgressPercent(80);
+      setCurrentStage(`Scoring against ${jobTitle}${jobDescription.trim() ? ' + custom JD' : ''}...`);
+    }, 1500);
 
     try {
-      const res = await fetch('/api/candidates/upload-resume', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-        body: formData,
-      });
+      let res: Response;
+      if (inputMode === 'file' && selectedFile) {
+        const formData = new FormData();
+        formData.append('resume', selectedFile);
+        formData.append('jobTitle', jobTitle);
+        if (jobDescription.trim()) formData.append('jobDescription', jobDescription.trim());
+        res = await fetch('/api/candidates/upload-resume', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+        });
+      } else {
+        res = await fetch('/api/candidates/parse-text', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            resumeText: pastedText.trim(),
+            jobTitle,
+            jobDescription: jobDescription.trim(),
+          }),
+        });
+      }
 
       const data = await res.json();
       clearTimeout(step1);
@@ -134,7 +162,7 @@ export default function ResumeParser({ token }: ResumeParserProps) {
       if (!res.ok) throw new Error(data.error || 'Failed to parse resume');
 
       setProgressPercent(100);
-      setCurrentStage('Finalizing honest ATS score & report...');
+      setCurrentStage('Finalizing evidence-backed ATS report...');
 
       setTimeout(() => {
         setParsedResult(data.parsed);
@@ -143,7 +171,7 @@ export default function ResumeParser({ token }: ResumeParserProps) {
           setAtsBreakdown(data.atsResult);
         }
         setLoading(false);
-      }, 300);
+      }, 250);
     } catch (err: any) {
       clearTimeout(step1);
       clearTimeout(step2);
@@ -251,7 +279,7 @@ export default function ResumeParser({ token }: ResumeParserProps) {
             <div class="badge">TalentAI Autonomous ATS Dossier</div>
             <h1 style="margin: 6px 0 2px; font-size: 24px; font-weight: 900;">${parsedResult.name}</h1>
             <p style="margin: 0; font-size: 13px; color: #64748b;">
-              ${parsedResult.email} · ${parsedResult.phone}
+              ${parsedResult.email || 'Email not listed'} · ${parsedResult.phone || 'Phone not listed'}
             </p>
           </div>
           <div style="text-align: right;">
@@ -426,56 +454,104 @@ export default function ResumeParser({ token }: ResumeParserProps) {
               ))}
             </div>
 
+            {/* Optional Custom Job Description */}
+            <div className="pt-2 space-y-1.5">
+              <label className="text-[11px] font-bold text-[var(--text-secondary)] block">
+                Job Description / Key Requirements (Optional)
+              </label>
+              <textarea
+                rows={3}
+                value={jobDescription}
+                onChange={(e) => setJobDescription(e.target.value)}
+                className="w-full bg-[var(--bg-primary)] border border-[var(--border)] rounded-xl px-3 py-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand)] resize-y"
+                placeholder="Paste job description or must-have stack to score directly against real hiring criteria..."
+              />
+            </div>
+
             {/* Instant ATS Re-scoring Button */}
             {parsedResult?.extractedText && (
               <button
                 type="button"
                 onClick={() => handleReScore()}
                 disabled={reScoring}
-                className="w-full mt-2 py-2.5 px-3 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 text-purple-400 text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-50"
+                className="w-full mt-2 py-2.5 px-3 rounded-xl bg-purple-600/15 hover:bg-purple-600/25 border border-purple-500/35 text-purple-600 text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${reScoring ? 'animate-spin' : ''}`} />
-                {reScoring ? `Evaluating ATS Fit for ${jobTitle}...` : `⚡ Re-Score ATS for "${jobTitle}"`}
+                {reScoring ? `Re-scoring for ${jobTitle}...` : `Re-Score ATS for "${jobTitle}"`}
               </button>
             )}
           </div>
 
-          {/* Upload Dropzone */}
-          <div className="p-6 rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] space-y-5 shadow-sm">
-            <h3 className="text-base font-extrabold text-[var(--text-primary)] flex items-center gap-2">
-              <Upload className="w-4 h-4 text-purple-500" /> Upload Resume Document
-            </h3>
+          {/* Upload Dropzone / Paste Toggle */}
+          <div className="p-6 rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] space-y-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-extrabold text-[var(--text-primary)] flex items-center gap-2">
+                <Upload className="w-4 h-4 text-purple-600" /> Resume Input
+              </h3>
+              <div className="flex rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setInputMode('file')}
+                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                    inputMode === 'file' ? 'bg-[var(--brand)] text-white' : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  Upload File
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInputMode('text')}
+                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                    inputMode === 'text' ? 'bg-[var(--brand)] text-white' : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  Paste Text
+                </button>
+              </div>
+            </div>
 
             <form onSubmit={handleUpload} className="space-y-4">
-              <label className="border-2 border-dashed border-[var(--border)] hover:border-[var(--brand)] bg-[var(--bg-primary)] rounded-2xl p-8 flex flex-col items-center justify-center text-center cursor-pointer transition-all group">
-                <input 
-                  type="file" 
-                  accept=".pdf,.docx,.doc,.txt" 
-                  onChange={handleFileChange}
-                  className="hidden" 
+              {inputMode === 'file' ? (
+                <label className="border-2 border-dashed border-[var(--border)] hover:border-[var(--brand)] bg-[var(--bg-primary)] rounded-2xl p-7 flex flex-col items-center justify-center text-center cursor-pointer transition-all group">
+                  <input
+                    type="file"
+                    accept=".pdf,.docx,.doc,.txt,.png,.jpg,.jpeg,.webp"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                  <div className="w-14 h-14 rounded-2xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-[var(--brand)] group-hover:scale-110 transition-transform mb-3">
+                    <FileText className="w-7 h-7" />
+                  </div>
+                  <p className="text-xs font-bold text-[var(--text-primary)] max-w-[230px] truncate">
+                    {selectedFile ? selectedFile.name : 'Choose PDF, DOCX, TXT, or Image'}
+                  </p>
+                  <p className="text-[10px] text-[var(--text-muted)] mt-1">
+                    {selectedFile ? `${(selectedFile.size / 1024).toFixed(1)} KB ready` : 'Real PDF/DOCX/Vision OCR supported (max 12MB)'}
+                  </p>
+                </label>
+              ) : (
+                <textarea
+                  rows={8}
+                  value={pastedText}
+                  onChange={(e) => setPastedText(e.target.value)}
+                  className="w-full bg-[var(--bg-primary)] border border-[var(--border)] rounded-xl p-3 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand)] font-mono resize-y"
+                  placeholder="Paste complete resume text here (name, contact, experience, projects, skills, education)..."
                 />
-                <div className="w-14 h-14 rounded-2xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-[var(--brand)] group-hover:scale-110 transition-transform mb-3">
-                  <FileText className="w-7 h-7" />
-                </div>
-                <p className="text-xs font-bold text-[var(--text-primary)] max-w-[220px] truncate">
-                  {selectedFile ? selectedFile.name : 'Choose PDF, Word, or TXT file'}
-                </p>
-                <p className="text-[10px] text-[var(--text-muted)] mt-1">PDF, DOCX, TXT supported</p>
-              </label>
+              )}
 
-              {selectedFile && (
+              {((inputMode === 'file' && selectedFile) || (inputMode === 'text' && pastedText.trim().length > 0)) && (
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-3.5 rounded-xl bg-[var(--brand)] hover:bg-purple-600 text-xs font-black text-white transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg shadow-purple-600/25"
+                  className="w-full py-3.5 rounded-xl bg-[var(--brand)] hover:bg-purple-600 text-xs font-black text-white transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg shadow-purple-600/25 cursor-pointer"
                 >
                   {loading ? (
                     <>
-                      <RefreshCw className="w-4 h-4 animate-spin" /> Analyzing Resume...
+                      <RefreshCw className="w-4 h-4 animate-spin" /> Parsing & Scoring Resume...
                     </>
                   ) : (
                     <>
-                      <Sparkles className="w-4 h-4" /> Run Autonomous ATS Evaluation
+                      <Sparkles className="w-4 h-4" /> Parse Real Resume & Score ATS
                     </>
                   )}
                 </button>
@@ -483,8 +559,8 @@ export default function ResumeParser({ token }: ResumeParserProps) {
             </form>
 
             <div className="p-3.5 bg-[var(--bg-primary)] rounded-xl border border-[var(--border)] text-[11px] text-[var(--text-muted)] leading-relaxed flex items-start gap-2">
-              <ShieldCheck className="w-4 h-4 text-purple-500 shrink-0 mt-0.5" />
-              <span>Multi-pass OCR decompresses binary streams, extracts real text, and evaluates candidate fit against industry standards.</span>
+              <ShieldCheck className="w-4 h-4 text-purple-600 shrink-0 mt-0.5" />
+              <span>Extracts real text from PDFs, compressed DOCX ZIP XML, and scanned/image resumes using Gemini 3.5 Flash Vision — zero fake placeholder scores.</span>
             </div>
           </div>
         </div>
@@ -545,21 +621,43 @@ export default function ResumeParser({ token }: ResumeParserProps) {
                 {/* ── Candidate Header Banner ── */}
                 <div className="flex justify-between items-start flex-wrap gap-6 border-b border-[var(--border)] pb-6">
                   <div>
-                    <span className="text-[10px] bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 font-black px-3 py-1 rounded-full inline-flex items-center gap-1.5">
-                      <CheckCircle className="w-3.5 h-3.5" /> Segregation Complete
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[10px] bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 font-black px-3 py-1 rounded-full inline-flex items-center gap-1.5">
+                        <CheckCircle className="w-3.5 h-3.5" />
+                        {atsBreakdown?.engine === 'GEMINI_AI' ? 'Gemini 3.5 Flash AI Parsed' : 'Structured Extraction Complete'}
+                      </span>
+                      {atsBreakdown?.documentStats && (
+                        <span className="text-[10px] bg-[var(--bg-primary)] border border-[var(--border)] text-[var(--text-muted)] font-bold px-2.5 py-1 rounded-full">
+                          {atsBreakdown.documentStats.wordCount} words · {parsedResult.extractionMethod || atsBreakdown.documentStats.extractionMethod}
+                        </span>
+                      )}
+                    </div>
                     <h2 className="text-3xl font-black text-[var(--text-primary)] mt-2 tracking-tight">
                       {parsedResult.name}
                     </h2>
                     <div className="flex items-center gap-4 text-xs text-[var(--text-muted)] mt-1.5 flex-wrap">
-                      <span className="flex items-center gap-1.5"><Mail className="w-3.5 h-3.5 text-[var(--brand)]" /> {parsedResult.email}</span>
-                      <span className="flex items-center gap-1.5"><Phone className="w-3.5 h-3.5 text-[var(--brand)]" /> {parsedResult.phone}</span>
-                      {parsedResult.links?.map((link: string, li: number) => (
-                        <a key={li} href={link} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-[var(--brand)] hover:underline">
-                          <ExternalLink className="w-3 h-3" /> Link #{li + 1}
-                        </a>
-                      ))}
+                      <span className="flex items-center gap-1.5">
+                        <Mail className="w-3.5 h-3.5 text-[var(--brand)]" />
+                        {parsedResult.email || <span className="italic opacity-75">Email not listed in resume</span>}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5 text-[var(--brand)]" />
+                        {parsedResult.phone || <span className="italic opacity-75">Phone not listed in resume</span>}
+                      </span>
+                      {parsedResult.links?.map((link: string, li: number) => {
+                        const label = /github/i.test(link) ? 'GitHub' : /linkedin/i.test(link) ? 'LinkedIn' : `Link #${li + 1}`;
+                        return (
+                          <a key={li} href={link.startsWith('http') ? link : `https://${link}`} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-[var(--brand)] hover:underline font-semibold">
+                            <ExternalLink className="w-3 h-3" /> {label}
+                          </a>
+                        );
+                      })}
                     </div>
+                    {parsedResult.summary && (
+                      <p className="text-xs text-[var(--text-secondary)] mt-3 max-w-2xl leading-relaxed bg-[var(--bg-primary)] border border-[var(--border)] rounded-xl px-3.5 py-2.5">
+                        {parsedResult.summary}
+                      </p>
+                    )}
                   </div>
 
                   {/* Circular Score Badge */}
@@ -599,10 +697,11 @@ export default function ResumeParser({ token }: ResumeParserProps) {
                   <div className="flex flex-wrap gap-1">
                     {[
                       { id: 'ats', label: 'ATS Breakdown', icon: BarChart2 },
-                      { id: 'skills', label: 'Segregated Skills', icon: Sliders },
-                      { id: 'experience', label: 'Work Experience', icon: Briefcase },
-                      { id: 'education', label: 'Education Credentials', icon: GraduationCap },
+                      { id: 'skills', label: 'Skills', icon: Sliders },
+                      { id: 'experience', label: 'Experience', icon: Briefcase },
+                      { id: 'education', label: 'Education', icon: GraduationCap },
                       { id: 'projects', label: 'Projects', icon: Code2 },
+                      { id: 'raw', label: 'Extracted Text', icon: FileText },
                     ].map((tab) => {
                       const Icon = tab.icon;
                       return (
@@ -632,7 +731,7 @@ export default function ResumeParser({ token }: ResumeParserProps) {
                     {/* VIEW REPORT & SAVE AS PDF */}
                     <button 
                       onClick={() => handleDownloadPDF(false)}
-                      className="px-3.5 py-1.5 bg-indigo-600/10 hover:bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all"
+                      className="px-3.5 py-1.5 bg-indigo-600/10 hover:bg-indigo-600/20 text-indigo-600 border border-indigo-500/30 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer"
                       title="View Report in New Tab"
                     >
                       <Eye className="w-3.5 h-3.5" /> View Report
@@ -651,15 +750,15 @@ export default function ResumeParser({ token }: ResumeParserProps) {
                 {activeTab === 'ats' && atsBreakdown && (
                   <div className="space-y-6">
                     {/* Role ATS Engine Header */}
-                    <div className="flex justify-between items-center flex-wrap gap-2 p-3.5 bg-purple-500/10 border border-purple-500/20 rounded-xl">
+                    <div className="flex justify-between items-center flex-wrap gap-2 p-3.5 bg-purple-500/10 border border-purple-500/25 rounded-xl">
                       <div className="flex items-center gap-2">
-                        <ShieldCheck className="w-4 h-4 text-purple-400" />
-                        <span className="text-xs font-bold text-purple-300">
-                          Enterprise ATS Screening Standard for: <span className="text-white underline">{jobTitle}</span>
+                        <ShieldCheck className="w-4 h-4 text-purple-600" />
+                        <span className="text-xs font-bold text-[var(--text-secondary)]">
+                          ATS Benchmark Role: <span className="text-[var(--text-primary)] font-black underline">{jobTitle}</span>
                         </span>
                       </div>
-                      <span className="text-[10px] text-purple-300 font-mono">
-                        Multi-Factor Scoring (Skills 40% · Exp 25% · Impact 15% · Edu 10% · Format 10%)
+                      <span className="text-[10px] text-purple-600 font-mono font-bold">
+                        {atsBreakdown.engine === 'GEMINI_AI' ? `Engine: ${atsBreakdown.modelUsed || 'gemini-3.5-flash'} (Evidence-Grounded)` : 'Weighted Rubric'}
                       </span>
                     </div>
 
@@ -738,10 +837,10 @@ export default function ResumeParser({ token }: ResumeParserProps) {
                     {/* Matched vs Missing Keywords */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                       <div className="bg-[var(--bg-primary)] p-4 rounded-2xl border border-[var(--border)] space-y-2">
-                        <p className="text-xs font-bold text-emerald-500">Matched Role Keywords ({atsBreakdown.matchedKeywords?.length || 0}):</p>
+                        <p className="text-xs font-bold text-emerald-600">Matched Role Keywords ({atsBreakdown.matchedKeywords?.length || 0}):</p>
                         <div className="flex flex-wrap gap-1.5">
                           {atsBreakdown.matchedKeywords?.map((kw: string) => (
-                            <span key={kw} className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[11px] font-bold">
+                            <span key={kw} className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 border border-emerald-500/25 text-[11px] font-bold">
                               ✓ {kw}
                             </span>
                           ))}
@@ -749,16 +848,51 @@ export default function ResumeParser({ token }: ResumeParserProps) {
                       </div>
 
                       <div className="bg-[var(--bg-primary)] p-4 rounded-2xl border border-[var(--border)] space-y-2">
-                        <p className="text-xs font-bold text-rose-500">Missing Recommended Keywords ({atsBreakdown.missingKeywords?.length || 0}):</p>
+                        <p className="text-xs font-bold text-rose-600">Missing Recommended Keywords ({atsBreakdown.missingKeywords?.length || 0}):</p>
                         <div className="flex flex-wrap gap-1.5">
                           {atsBreakdown.missingKeywords?.map((kw: string) => (
-                            <span key={kw} className="px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-400 border border-rose-500/20 text-[11px] font-bold">
+                            <span key={kw} className="px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 border border-rose-500/25 text-[11px] font-bold">
                               ✕ {kw}
                             </span>
                           ))}
                         </div>
                       </div>
                     </div>
+
+                    {/* AI Bullet Rewrites from Actual Resume */}
+                    {atsBreakdown.bulletRewrites && atsBreakdown.bulletRewrites.length > 0 && (
+                      <div className="bg-[var(--bg-primary)] border border-[var(--border)] rounded-2xl p-5 space-y-3">
+                        <h4 className="text-xs font-black text-indigo-600 uppercase tracking-wider flex items-center gap-2">
+                          <TrendingUp className="w-4 h-4" /> AI Bullet Point Upgrades (From Your Resume)
+                        </h4>
+                        <div className="space-y-3">
+                          {atsBreakdown.bulletRewrites.map((rw: any, idx: number) => (
+                            <div key={idx} className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border)] space-y-2 text-xs">
+                              <p className="text-rose-600 line-through opacity-85"><span className="font-bold no-underline">Original:</span> {rw.original}</p>
+                              <p className="text-emerald-600 font-semibold"><span className="font-black">Suggested:</span> {rw.improved}</p>
+                              {rw.reason && <p className="text-[11px] text-[var(--text-muted)]">Why: {rw.reason}</p>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ── TAB 6: Raw Extracted Document Text ── */}
+                {activeTab === 'raw' && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <h4 className="text-xs font-black uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-[var(--brand)]" /> Full Extracted Resume Text
+                      </h4>
+                      <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                        Method: {parsedResult.extractionMethod || 'text'} · {(parsedResult.extractedText || '').length} chars
+                      </span>
+                    </div>
+                    <pre className="bg-[var(--bg-primary)] border border-[var(--border)] rounded-2xl p-5 text-xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed max-h-[520px] overflow-y-auto">
+                      {parsedResult.extractedText || 'No extracted text available.'}
+                    </pre>
                   </div>
                 )}
 
@@ -768,20 +902,20 @@ export default function ResumeParser({ token }: ResumeParserProps) {
                     {/* Verbatim Extracted Keywords Card */}
                     <div className="bg-[var(--bg-primary)] border border-purple-500/30 rounded-2xl p-5 space-y-3 shadow-sm">
                       <div className="flex justify-between items-center flex-wrap gap-2">
-                        <h4 className="text-xs font-black uppercase tracking-wider flex items-center gap-2 text-purple-400">
-                          <CheckCircle2 className="w-4 h-4 text-purple-400" /> Verbatim Extracted Keywords ({parsedResult.skills?.length || 0})
+                        <h4 className="text-xs font-black uppercase tracking-wider flex items-center gap-2 text-purple-600">
+                          <CheckCircle2 className="w-4 h-4 text-purple-600" /> Extracted Skills ({parsedResult.skills?.length || 0})
                         </h4>
-                        <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-purple-500/10 text-purple-400 border border-purple-500/20">
-                          Extracted As-Is from Document
+                        <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-purple-500/10 text-purple-600 border border-purple-500/25">
+                          Parsed From Resume
                         </span>
                       </div>
                       <p className="text-xs text-[var(--text-muted)]">
-                        These keywords and technical competencies were extracted verbatim from your uploaded document without substitution or placeholder mock data.
+                        Skills and competencies directly extracted from your uploaded document.
                       </p>
                       <div className="flex flex-wrap gap-2 pt-1">
                         {parsedResult.skills && parsedResult.skills.length > 0 ? (
                           parsedResult.skills.map((s: string) => (
-                            <span key={s} className="px-3 py-1 bg-[var(--bg-card)] border border-purple-500/20 text-purple-300 rounded-xl text-xs font-bold shadow-sm">
+                            <span key={s} className="px-3 py-1 bg-[var(--bg-card)] border border-purple-500/25 text-[var(--text-primary)] rounded-xl text-xs font-bold shadow-sm">
                               {s}
                             </span>
                           ))
@@ -833,6 +967,23 @@ export default function ResumeParser({ token }: ResumeParserProps) {
                   </div>
                 )}
 
+                {/* ── TAB 6: Raw Extracted Document Text ── */}
+                {activeTab === 'raw' && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <h4 className="text-xs font-black uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-[var(--brand)]" /> Full Extracted Resume Text
+                      </h4>
+                      <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                        Method: {parsedResult.extractionMethod || 'text'} · {(parsedResult.extractedText || '').length} chars
+                      </span>
+                    </div>
+                    <pre className="bg-[var(--bg-primary)] border border-[var(--border)] rounded-2xl p-5 text-xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed max-h-[520px] overflow-y-auto">
+                      {parsedResult.extractedText || 'No extracted text available.'}
+                    </pre>
+                  </div>
+                )}
+
                 {/* ── TAB 3: Work Experience ── */}
                 {activeTab === 'experience' && (
                   <div className="space-y-4">
@@ -867,6 +1018,23 @@ export default function ResumeParser({ token }: ResumeParserProps) {
                   </div>
                 )}
 
+                {/* ── TAB 6: Raw Extracted Document Text ── */}
+                {activeTab === 'raw' && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <h4 className="text-xs font-black uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-[var(--brand)]" /> Full Extracted Resume Text
+                      </h4>
+                      <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                        Method: {parsedResult.extractionMethod || 'text'} · {(parsedResult.extractedText || '').length} chars
+                      </span>
+                    </div>
+                    <pre className="bg-[var(--bg-primary)] border border-[var(--border)] rounded-2xl p-5 text-xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed max-h-[520px] overflow-y-auto">
+                      {parsedResult.extractedText || 'No extracted text available.'}
+                    </pre>
+                  </div>
+                )}
+
                 {/* ── TAB 4: Education Credentials ── */}
                 {activeTab === 'education' && (
                   <div className="space-y-4">
@@ -897,6 +1065,23 @@ export default function ResumeParser({ token }: ResumeParserProps) {
                   </div>
                 )}
 
+                {/* ── TAB 6: Raw Extracted Document Text ── */}
+                {activeTab === 'raw' && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <h4 className="text-xs font-black uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-[var(--brand)]" /> Full Extracted Resume Text
+                      </h4>
+                      <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                        Method: {parsedResult.extractionMethod || 'text'} · {(parsedResult.extractedText || '').length} chars
+                      </span>
+                    </div>
+                    <pre className="bg-[var(--bg-primary)] border border-[var(--border)] rounded-2xl p-5 text-xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed max-h-[520px] overflow-y-auto">
+                      {parsedResult.extractedText || 'No extracted text available.'}
+                    </pre>
+                  </div>
+                )}
+
                 {/* ── TAB 5: Projects & Portfolio ── */}
                 {activeTab === 'projects' && (
                   <div className="space-y-4">
@@ -923,6 +1108,23 @@ export default function ResumeParser({ token }: ResumeParserProps) {
                         No distinct standalone projects section found. Check work experience history for project accomplishments.
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* ── TAB 6: Raw Extracted Document Text ── */}
+                {activeTab === 'raw' && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <h4 className="text-xs font-black uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-[var(--brand)]" /> Full Extracted Resume Text
+                      </h4>
+                      <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                        Method: {parsedResult.extractionMethod || 'text'} · {(parsedResult.extractedText || '').length} chars
+                      </span>
+                    </div>
+                    <pre className="bg-[var(--bg-primary)] border border-[var(--border)] rounded-2xl p-5 text-xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed max-h-[520px] overflow-y-auto">
+                      {parsedResult.extractedText || 'No extracted text available.'}
+                    </pre>
                   </div>
                 )}
 

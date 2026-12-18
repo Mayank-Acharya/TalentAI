@@ -12,9 +12,12 @@ import Settings from './pages/Settings';
 import Session from './pages/Session';
 import Arena from './pages/Arena';
 import SolvedTracker from './pages/SolvedTracker';
-import { Crown, Lock, ArrowRight, LogOut, Clock, GraduationCap, Building2, Award } from 'lucide-react';
+import NoraCopilotWidget from './components/NoraCopilotWidget';
+import { I18nProvider, useI18n } from './i18n/I18nContext';
+import { Crown, Lock, ArrowRight, LogOut, Clock, GraduationCap, Building2, Award, Flame, Swords, Calendar } from 'lucide-react';
 
-export default function App() {
+function AppInner() {
+  const { isTranslatingUI, langConfig } = useI18n();
   // Navigation states
   const [page, setPage] = useState<'landing' | 'login' | 'dashboard' | 'session'>('landing');
   const [sessionToken, setSessionToken] = useState('');
@@ -33,6 +36,7 @@ export default function App() {
 
   // Trial tick state (for countdown updates every 30 seconds)
   const [, setTick] = useState(0);
+  const [serverPaid, setServerPaid] = useState<boolean | null>(null);
 
   // ── Dark / Light mode ─────────────────────────────
   const [isDark, setIsDark] = useState(() => {
@@ -58,12 +62,42 @@ export default function App() {
     if (storedCompany) setCompany(JSON.parse(storedCompany));
 
     const path = window.location.pathname;
+    const params = new URLSearchParams(window.location.search);
+    const reqTab = params.get('tab');
     if (path.startsWith('/session/')) {
       const tok = path.split('/')[2];
       if (tok) { setSessionToken(tok); setPage('session'); }
     } else if (token) {
       setPage('dashboard');
+      if (reqTab) setActiveTab(reqTab);
     }
+  }, [token]);
+
+  // Verify real subscription state from backend (prevents client-side localStorage bypass)
+  useEffect(() => {
+    if (!token) {
+      setServerPaid(null);
+      return;
+    }
+    fetch('/api/billing/subscription', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => {
+        if (r.status === 401 || r.status === 403) {
+          handleLogout();
+          return null;
+        }
+        return r.ok ? r.json() : null;
+      })
+      .then((d) => {
+        if (d && typeof d.isPaid === 'boolean') {
+          setServerPaid(d.isPaid);
+          if (d.activePlan) {
+            setCompany((prev: any) => (prev ? { ...prev, plan: d.activePlan } : prev));
+          }
+        }
+      })
+      .catch(() => {});
   }, [token]);
 
   // Periodic trial tick
@@ -132,13 +166,10 @@ export default function App() {
     return now;
   };
 
-  const isPaid = user?.isPaid === true || 
-    company?.plan === 'STUDENT' || 
-    company?.plan === 'ORGANISATION' || 
-    company?.plan === 'GROWTH' || 
-    company?.plan === 'ENTERPRISE' || 
-    company?.plan === 'PRO' ||
-    localStorage.getItem(`talentai_paid_${user?.id || user?.email || 'default'}`) === 'true';
+  const PAID_PLAN_KEYS = ['STUDENT', 'STUDENT_PRO', 'ORGANISATION', 'GLOBAL_GROWTH', 'GROWTH', 'ENTERPRISE', 'PRO'];
+  const isPaid =
+    serverPaid === true ||
+    (serverPaid === null && (user?.isPaid === true || PAID_PLAN_KEYS.includes(company?.plan)));
 
   const trialStartTime = user ? getTrialStartTime() : Date.now();
   const timeElapsed = Date.now() - trialStartTime;
@@ -182,7 +213,15 @@ export default function App() {
     setPage('landing');
   };
 
-  const handleCompanyUpdate = (updatedCompany: any) => setCompany(updatedCompany);
+  const handleCompanyUpdate = (updatedCompany: any) => {
+    setCompany(updatedCompany);
+    if (updatedCompany) {
+      localStorage.setItem('company', JSON.stringify(updatedCompany));
+    }
+    if (PAID_PLAN_KEYS.includes(updatedCompany?.plan)) {
+      setServerPaid(true);
+    }
+  };
 
   // ── Page router ────────────────────────────────────
   if (page === 'session') return <Session token={sessionToken} />;
@@ -210,6 +249,7 @@ export default function App() {
 
   return (
     <div
+      id="app-i18n-root"
       className="flex flex-col h-screen w-screen overflow-hidden"
       style={{
         background: 'var(--bg-primary)',
@@ -236,18 +276,113 @@ export default function App() {
 
         {/* Main Content Area */}
         <main className="flex-1 flex flex-col min-w-0 h-full overflow-y-auto relative">
-          {/* Top-Right Unified Dynamic Points Counter */}
+          {/* Centered Top Progress & Points Bar for Students */}
           {isStudent && (
             <div
-              onClick={() => setActiveTab('arena')}
-              className="fixed top-3.5 right-6 z-40 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--bg-card)]/90 backdrop-blur-md border border-amber-500/40 text-amber-400 font-bold text-xs shadow-lg shadow-amber-500/10 transition-all hover:scale-105 hover:border-amber-400 cursor-pointer select-none"
-              title="Click to view 1v1 Arena & Global Leaderboard"
+              className="w-full flex items-center justify-center px-4 py-2 sticky top-0 z-30 shrink-0 backdrop-blur-md"
+              style={{
+                borderBottom: `1px solid ${isDark ? 'rgba(255,255,255,0.08)' : '#e2e8f0'}`,
+                background: isDark ? 'rgba(10, 15, 30, 0.92)' : 'rgba(255, 255, 255, 0.95)',
+              }}
             >
-              <Award className="w-4 h-4 text-amber-400 animate-pulse" />
-              <span className="font-mono text-sm tracking-tight text-amber-300 font-black">{studentPoints} pts</span>
-              <span className="text-[10px] text-amber-400/80 font-black uppercase tracking-wider pl-1.5 border-l border-amber-500/30">
-                {studentTier}
-              </span>
+              <div
+                className="flex items-center gap-3 px-4 py-1.5 rounded-full"
+                style={{
+                  background: isDark
+                    ? 'linear-gradient(90deg, rgba(245,158,11,0.14), rgba(99,102,241,0.14), rgba(16,185,129,0.12))'
+                    : '#f8fafc',
+                  border: `1px solid ${isDark ? 'rgba(251, 191, 36, 0.35)' : '#cbd5e1'}`,
+                  boxShadow: isDark
+                    ? '0 4px 18px -4px rgba(0,0,0,0.45)'
+                    : '0 4px 14px -4px rgba(15,23,42,0.10)',
+                }}
+              >
+                <div
+                  onClick={() => setActiveTab('arena')}
+                  className="flex items-center gap-2 cursor-pointer group"
+                  title="Open 1v1 Arena & Leaderboard"
+                >
+                  <div
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-white shadow-sm group-hover:scale-105 transition-transform"
+                    style={{ background: 'linear-gradient(135deg, #f59e0b, #ea580c)' }}
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                  </div>
+                  <span
+                    className="font-mono text-sm font-black tracking-tight"
+                    style={{ color: isDark ? '#f8fafc' : '#0f172a' }}
+                  >
+                    {studentPoints}{' '}
+                    <span
+                      className="text-xs font-extrabold"
+                      style={{ color: isDark ? '#fbbf24' : '#b45309' }}
+                    >
+                      pts
+                    </span>
+                  </span>
+                </div>
+
+                <span
+                  className="h-4 w-px"
+                  style={{ background: isDark ? 'rgba(255,255,255,0.15)' : '#cbd5e1' }}
+                />
+
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider"
+                  style={{
+                    background: isDark ? 'rgba(245,158,11,0.18)' : '#fef3c7',
+                    color: isDark ? '#fcd34d' : '#92400e',
+                    border: `1px solid ${isDark ? 'rgba(251,191,36,0.35)' : '#f59e0b'}`,
+                  }}
+                >
+                  <Flame className="w-3 h-3" style={{ color: isDark ? '#fb923c' : '#ea580c' }} />
+                  {studentTier}
+                </span>
+
+                <span
+                  className="hidden sm:inline-block h-4 w-px"
+                  style={{ background: isDark ? 'rgba(255,255,255,0.15)' : '#cbd5e1' }}
+                />
+
+                <div className="hidden sm:flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('arena')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold transition-all cursor-pointer shadow-sm hover:opacity-90"
+                    style={{
+                      background: isDark ? 'rgba(99,102,241,0.24)' : '#4f46e5',
+                      color: isDark ? '#c7d2fe' : '#ffffff',
+                      border: `1px solid ${isDark ? 'rgba(129,140,248,0.45)' : '#4338ca'}`,
+                    }}
+                  >
+                    <Swords className="w-3 h-3" /> 1v1 Arena
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('tracker')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold transition-all cursor-pointer shadow-sm hover:opacity-90"
+                    style={{
+                      background: isDark ? 'rgba(16,185,129,0.22)' : '#059669',
+                      color: isDark ? '#a7f3d0' : '#ffffff',
+                      border: `1px solid ${isDark ? 'rgba(52,211,153,0.4)' : '#047857'}`,
+                    }}
+                  >
+                    <Calendar className="w-3 h-3" /> Streak
+                  </button>
+                </div>
+                {isTranslatingUI && (
+                  <span
+                    data-no-translate="true"
+                    className="text-[10px] font-bold px-2 py-0.5 rounded-full animate-pulse"
+                    style={{
+                      background: isDark ? 'rgba(59,130,246,0.2)' : '#dbeafe',
+                      color: isDark ? '#93c5fd' : '#1d4ed8',
+                    }}
+                  >
+                    {langConfig.flag} Translating...
+                  </span>
+                )}
+              </div>
             </div>
           )}
 
@@ -280,6 +415,11 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* ── Nora AI Recruiter Copilot / Student Mock Coach Floating Widget ── */}
+      {token && user && !isTrialExpired && !(isStudent && activeTab === 'questions') && (
+        <NoraCopilotWidget token={token} user={user} />
+      )}
 
       {/* ── Trial Expired Redirect Overlay (Locks app & redirects to billing) ── */}
       {isTrialExpired && activeTab !== 'billing' && (
@@ -321,5 +461,13 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <I18nProvider>
+      <AppInner />
+    </I18nProvider>
   );
 }

@@ -40,7 +40,7 @@ export default function Landing({ onNavigate }: LandingProps) {
   const [scrolled, setScrolled] = useState(false);
   
   // Interactive Demo State
-  const [interactiveTab, setInteractiveTab] = useState<'dora' | 'proctoring' | 'dsa' | 'ats' | 'video'>('dora');
+  const [interactiveTab, setInteractiveTab] = useState<'nora' | 'proctoring' | 'dsa' | 'ats' | 'video'>('nora');
   const [codeTestRunning, setCodeTestRunning] = useState(false);
   const [codeTestsPassed, setCodeTestsPassed] = useState(false);
   const [activeFaq, setActiveFaq] = useState<number | null>(0);
@@ -78,12 +78,12 @@ export default function Landing({ onNavigate }: LandingProps) {
   const services = [
     {
       icon: Brain,
-      title: 'Dora AI Socratic Live Mentor',
-      desc: 'Real-time Monaco screen & code inspector guiding step-by-step intuition without spoiling solutions. Powered by Qwen 2.5 Coder, DeepSeek R1 & Gemini.',
-      color: '#a855f7',
-      bg: 'rgba(168,85,247,0.08)',
-      border: 'rgba(168,85,247,0.2)',
-      badge: 'Live Screen AI',
+      title: 'Nora AI Live Vision Mentor',
+      desc: 'Visible female AI interviewer & coding mentor speaking 10+ languages. Shares your live screen, inspects Monaco code line-by-line, and guides via Gemini 3.5 Flash.',
+      color: '#4f46e5',
+      bg: 'rgba(79,70,229,0.08)',
+      border: 'rgba(79,70,229,0.2)',
+      badge: 'Live Screen Vision',
     },
     {
       icon: Code2,
@@ -365,7 +365,7 @@ export default function Landing({ onNavigate }: LandingProps) {
 
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {[
-                { id: 'dora', label: 'Dora AI Socratic Mentor 🤖', icon: Brain },
+                { id: 'nora', label: 'Nora AI Vision Mentor ✨', icon: Brain },
                 { id: 'proctoring', label: 'AI Proctoring & Integrity', icon: Shield },
                 { id: 'dsa', label: 'LeetCode & Calendar Tracker', icon: Code2 },
                 { id: 'ats', label: 'ATS Resume Parser', icon: FileText },
@@ -396,54 +396,54 @@ export default function Landing({ onNavigate }: LandingProps) {
 
           {/* Demo Content Cards */}
           <div style={{ padding: 28 }}>
-            {interactiveTab === 'dora' && (
+            {interactiveTab === 'nora' && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 24, alignItems: 'center' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 999, background: 'rgba(168,85,247,0.1)', border: '1px solid rgba(168,85,247,0.3)', color: '#a855f7', fontSize: '0.72rem', fontWeight: 800, width: 'fit-content' }}>
-                    <Brain size={13} /> SOCRATIC LIVE SCREEN AI MENTOR
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 999, background: 'rgba(79,70,229,0.1)', border: '1px solid rgba(79,70,229,0.3)', color: '#4f46e5', fontSize: '0.72rem', fontWeight: 800, width: 'fit-content' }}>
+                    <Brain size={13} /> MULTILINGUAL LIVE SCREEN AI MENTOR
                   </div>
                   <h3 style={{ fontSize: '1.4rem', fontWeight: 900, color: 'var(--text-primary)', margin: 0 }}>
-                    Dora AI — Line-by-Line Screen &amp; Code Inspector
+                    Nora AI — Visible Female Interviewer &amp; Screen Vision
                   </h3>
                   <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.6, margin: 0 }}>
-                    Dora inspects your live Monaco editor screen line-by-line and asks Socratic questions to build intuition step-by-step. Choose between Qwen 2.5 Coder, DeepSeek R1, Llama 3.3 70B, or Gemini 2.5 Flash.
+                    Nora conducts live voice interviews in 10+ international languages, sees your shared screen and Monaco editor via Gemini 3.5 Flash Vision, and guides candidates and students step-by-step.
                   </p>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 4 }}>
                     <div style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 10, padding: 10 }}>
-                      <span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Live Verification</span>
-                      <p style={{ fontSize: '0.85rem', fontWeight: 800, color: '#10b981', margin: '2px 0 0' }}>Line Verification ON 🟢</p>
+                      <span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Live Vision</span>
+                      <p style={{ fontSize: '0.85rem', fontWeight: 800, color: '#10b981', margin: '2px 0 0' }}>Screen &amp; Code ON 🟢</p>
                     </div>
                     <div style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 10, padding: 10 }}>
-                      <span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Free Models</span>
-                      <p style={{ fontSize: '0.85rem', fontWeight: 800, color: '#a855f7', margin: '2px 0 0' }}>Qwen &amp; DeepSeek R1</p>
+                      <span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Powered By</span>
+                      <p style={{ fontSize: '0.85rem', fontWeight: 800, color: '#4f46e5', margin: '2px 0 0' }}>Gemini 3.5 Flash</p>
                     </div>
                   </div>
                 </div>
 
                 <div style={{
-                  background: 'var(--bg-secondary)', border: '1.5px solid #a855f7', borderRadius: 16, padding: 16,
-                  display: 'flex', flexDirection: 'column', gap: 10, boxShadow: '0 10px 30px rgba(168,85,247,0.15)',
+                  background: 'var(--bg-secondary)', border: '1.5px solid #4f46e5', borderRadius: 16, padding: 16,
+                  display: 'flex', flexDirection: 'column', gap: 10, boxShadow: '0 10px 30px rgba(79,70,229,0.15)',
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ fontSize: '1.1rem' }}>🤖</span>
-                      <strong style={{ fontSize: '0.82rem', color: '#a855f7' }}>Dora AI Socratic Assistant</strong>
+                      <span style={{ fontSize: '1.1rem' }}>✨</span>
+                      <strong style={{ fontSize: '0.82rem', color: '#4f46e5' }}>Nora AI Female Mentor</strong>
                     </div>
-                    <span style={{ fontSize: '0.65rem', padding: '2px 8px', borderRadius: 6, background: 'rgba(168,85,247,0.15)', color: '#a855f7', fontWeight: 800 }}>
-                      Qwen 2.5 Coder
+                    <span style={{ fontSize: '0.65rem', padding: '2px 8px', borderRadius: 6, background: 'rgba(79,70,229,0.15)', color: '#4f46e5', fontWeight: 800 }}>
+                      Gemini 3.5 Flash
                     </span>
                   </div>
 
                   <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 10, padding: 12, fontSize: '0.78rem', lineHeight: 1.5 }}>
                     <div style={{ color: 'var(--text-muted)', fontSize: '0.68rem', fontWeight: 700, marginBottom: 4 }}>User asked: "line 9"</div>
                     <p style={{ margin: 0, color: 'var(--text-primary)', fontWeight: 600 }}>
-                      🤖 <strong>Dora AI</strong>: In your C++ code on line 9, you declared <code style={{ color: '#a855f7' }}>int maxLen = 0;</code>. What condition will you use in your loop to update <code style={{ color: '#a855f7' }}>maxLen</code> when adjacent elements match?
+                      ✦ <strong>Nora AI</strong>: In your C++ code on line 9, you declared <code style={{ color: '#4f46e5' }}>int maxLen = 0;</code>. What condition will you use in your loop to update <code style={{ color: '#4f46e5' }}>maxLen</code> when adjacent elements match?
                     </p>
                   </div>
 
                   <div style={{ display: 'flex', gap: 6 }}>
                     <span style={{ fontSize: '0.68rem', padding: '4px 10px', borderRadius: 6, background: 'rgba(16,185,129,0.1)', color: '#10b981', fontWeight: 700 }}>
-                      ✓ Monaco Screen Inspected (9 lines C++)
+                      ✓ Screen &amp; Voice Live (10 Languages)
                     </span>
                   </div>
                 </div>

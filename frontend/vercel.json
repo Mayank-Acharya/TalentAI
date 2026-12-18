@@ -5,6 +5,10 @@
       "destination": "https://YOUR_BACKEND_URL.onrender.com/api/:path*"
     },
     {
+      "source": "/uploads/:path*",
+      "destination": "https://YOUR_BACKEND_URL.onrender.com/uploads/:path*"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

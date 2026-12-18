@@ -12,6 +12,9 @@ model Company {
   name              String
   logoUrl           String?
   primaryColor      String             @default("#4F46E5")
+  defaultLanguage   String             @default("en")
+  noraMinutesLimit  Int                @default(30)
+  noraMinutesUsed   Int                @default(0)
   createdAt         DateTime           @default(now())
   users             User[]
   interviews        Interview[]
@@ -21,15 +24,17 @@ model Company {
 }
 
 model User {
-  id           String     @id @default(uuid())
-  email        String     @unique
-  passwordHash String
-  name         String
-  role         String // "SUPER_ADMIN", "COMPANY_ADMIN", "RECRUITER", "INTERVIEWER"
-  companyId    String?
-  company      Company?   @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  createdAt    DateTime   @default(now())
-  auditLogs    AuditLog[]
+  id                String     @id @default(uuid())
+  email             String     @unique
+  passwordHash      String
+  name              String
+  role              String // "SUPER_ADMIN", "COMPANY_ADMIN", "RECRUITER", "INTERVIEWER"
+  preferredLanguage String     @default("en")
+  companyId         String?
+  company           Company?   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdAt         DateTime   @default(now())
+  auditLogs         AuditLog[]
+  subscriptions     Subscription[]
 }
 
 model Candidate {
@@ -54,16 +59,20 @@ model Candidate {
 }
 
 model Interview {
-  id              String             @id @default(uuid())
-  title           String
-  description     String?
-  durationMinutes Int                @default(30)
-  companyId       String
-  company         Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  isTemplate      Boolean            @default(false)
-  createdAt       DateTime           @default(now())
-  questions       Question[]
-  sessions        InterviewSession[]
+  id                       String             @id @default(uuid())
+  title                    String
+  description              String?
+  durationMinutes          Int                @default(30)
+  companyId                String
+  company                  Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  isTemplate               Boolean            @default(false)
+  enableNoraAI             Boolean            @default(true)
+  noraVoiceStyle           String             @default("professional") // "professional", "friendly", "strict"
+  interviewLanguage        String             @default("en")
+  allowCandidateLangChoice Boolean            @default(true)
+  createdAt                DateTime           @default(now())
+  questions                Question[]
+  sessions                 InterviewSession[]
 }
 
 model Question {
@@ -88,22 +97,38 @@ model Question {
   interview        Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
   createdAt        DateTime  @default(now())
   answers          Answer[]
+  translations     QuestionTranslation[]
+}
+
+model QuestionTranslation {
+  id              String   @id @default(uuid())
+  questionId      String
+  question        Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  language        String
+  translatedTitle String?
+  translatedText  String
+  createdAt       DateTime @default(now())
+
+  @@unique([questionId, language])
 }
 
 model InterviewSession {
-  id               String            @id @default(uuid())
-  token            String            @unique
-  candidateId      String
-  candidate        Candidate         @relation(fields: [candidateId], references: [id], onDelete: Cascade)
-  interviewId      String
-  interview        Interview         @relation(fields: [interviewId], references: [id], onDelete: Cascade)
-  status           String            @default("PENDING") // "PENDING", "STARTED", "COMPLETED", "EXPIRED"
-  startedAt        DateTime?
-  completedAt      DateTime?
-  expiresAt        DateTime
-  createdAt        DateTime          @default(now())
-  answers          Answer[]
-  plagiarismReport PlagiarismReport?
+  id                String            @id @default(uuid())
+  token             String            @unique
+  candidateId       String
+  candidate         Candidate         @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  interviewId       String
+  interview         Interview         @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  status            String            @default("PENDING") // "PENDING", "STARTED", "COMPLETED", "EXPIRED"
+  candidateLanguage String            @default("en")
+  noraTranscript    String?           // JSON array of conversational turns
+  noraSummary       String?           // Localized executive summary for recruiter
+  startedAt         DateTime?
+  completedAt       DateTime?
+  expiresAt         DateTime
+  createdAt         DateTime          @default(now())
+  answers           Answer[]
+  plagiarismReport  PlagiarismReport?
 }
 
 model Answer {
@@ -148,12 +173,17 @@ model Subscription {
   id                   String    @id @default(uuid())
   companyId            String
   company              Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userId               String?
+  user                 User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
   stripeCustomerId     String?
   stripeSubscriptionId String?
-  plan                 String    @default("FREE") // "FREE", "GROWTH", "ENTERPRISE"
-  status               String    @default("ACTIVE")
+  plan                 String    @default("FREE") // "TRIAL", "STUDENT", "STUDENT_PRO", "ORGANISATION", "GLOBAL_GROWTH", "ENTERPRISE"
+  status               String    @default("ACTIVE") // "ACTIVE", "PENDING_VERIFICATION", "REJECTED", "EXPIRED"
   expiresAt            DateTime?
   createdAt            DateTime  @default(now())
+
+  @@index([userId])
+  @@index([companyId])
 }
 
 model Notification {

@@ -5,6 +5,7 @@ import {
   HelpCircle, FileText, Zap, CheckCircle2, ListTodo, Mail, Send, Copy, Check,
   Phone, Smartphone, MessageSquare, Share2
 } from 'lucide-react';
+import { UI_LANGUAGES } from '../i18n/I18nContext';
 
 interface InterviewsProps { token?: string; }
 
@@ -34,8 +35,8 @@ function FieldInput({ value, onChange, placeholder, type = 'text', rows, style: 
   return <input type={type} placeholder={placeholder} value={value} onChange={(e: any) => onChange(e.target.value)} style={base} onFocus={(e: any) => e.target.style.borderColor = '#2563eb'} onBlur={(e: any) => e.target.style.borderColor = 'var(--border)'} />;
 }
 
-function FieldSelect({ value, onChange, children, style: ex }: any) {
-  return <select value={value} onChange={(e: any) => onChange(e.target.value)} style={{ padding: '9px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontSize: '0.82rem', outline: 'none', cursor: 'pointer', ...ex }}>{children}</select>;
+function FieldSelect({ value, onChange, children, style: ex, disabled }: any) {
+  return <select value={value} disabled={disabled} onChange={(e: any) => onChange(e.target.value)} style={{ padding: '9px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontSize: '0.82rem', outline: 'none', cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.6 : 1, ...ex }}>{children}</select>;
 }
 
 export default function Interviews({ token }: InterviewsProps) {
@@ -50,6 +51,11 @@ export default function Interviews({ token }: InterviewsProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [durationMinutes, setDurationMinutes] = useState(30);
+  const [enableNoraAI, setEnableNoraAI] = useState(true);
+  const [noraVoiceStyle, setNoraVoiceStyle] = useState('professional');
+  const [interviewLanguage, setInterviewLanguage] = useState('en');
+  const [allowCandidateLangChoice, setAllowCandidateLangChoice] = useState(true);
+  const [inviteLang, setInviteLang] = useState('en');
   const [questions, setQuestions] = useState<any[]>([]);
   const [expandedQ, setExpandedQ] = useState<Record<string, boolean>>({});
   const [modalError, setModalError] = useState('');
@@ -138,6 +144,7 @@ export default function Interviews({ token }: InterviewsProps) {
   const openInviteModal = (iv: any) => {
     setSelectedInterviewForInvite(iv);
     setInviteChannel('both');
+    setInviteLang(iv.interviewLanguage || 'en');
     setCandName('');
     setCandEmail('');
     setCandPhone('');
@@ -201,6 +208,7 @@ export default function Interviews({ token }: InterviewsProps) {
           candidatePhone: candPhone.trim(),
           subject: emailSubject,
           message: emailMessage,
+          language: inviteLang,
         }),
       });
       const data = await res.json();
@@ -232,22 +240,23 @@ export default function Interviews({ token }: InterviewsProps) {
   const addLC = async (p: any) => {
     const pid = parseInt(p.questionFrontendId || p.id || '0');
     if (questions.some(q => q.leetcodeId === pid)) return;
-    let text = p.text || `[LeetCode #${p.questionFrontendId}] ${p.title}`;
+    let detail: any = p;
     if (p.titleSlug) {
       try {
         const res = await fetch(`/api/leetcode/problem/${p.titleSlug}`, { headers: hdr() });
-        if (res.ok) { const d = await res.json(); if (d.text) text = d.text; }
+        if (res.ok) detail = { ...p, ...(await res.json()) };
       } catch { }
     }
+    const text = detail.text || `[LeetCode #${p.questionFrontendId}] ${p.title}`;
     const id = `lc_${Date.now()}`;
     setQuestions(prev => [...prev, {
-      _tempId: id, title: p.title, text, type: p.type || 'CODING',
-      difficulty: (p.difficulty || 'MEDIUM').toUpperCase(),
-      timeLimitSeconds: p.timeLimitSeconds || (p.difficulty === 'Hard' ? 2400 : p.difficulty === 'Easy' ? 900 : 1500),
-      codeSnippet: p.codeSnippet || `// ${p.title}\n\nfunction solution() {\n}`,
-      expectedGuide: p.expectedGuide || `Evaluate logic for ${p.title}`,
-      examples: p.examples || null, constraints: p.constraints || null,
-      optimalTime: p.optimalTime || null, optimalSpace: p.optimalSpace || null,
+      _tempId: id, title: detail.title || p.title, text, type: detail.type || p.type || 'CODING',
+      difficulty: (detail.difficulty || p.difficulty || 'MEDIUM').toUpperCase(),
+      timeLimitSeconds: detail.timeLimitSeconds || (p.difficulty === 'Hard' ? 2400 : p.difficulty === 'Easy' ? 900 : 1500),
+      codeSnippet: detail.codeSnippet || `// ${p.title}\n\nfunction solution() {\n}`,
+      expectedGuide: detail.expectedGuide || `Evaluate logic for ${p.title}`,
+      examples: detail.examples || null, constraints: detail.constraints || null,
+      optimalTime: detail.optimalTime || null, optimalSpace: detail.optimalSpace || null,
       leetcodeId: pid || null, leetcodeSlug: p.titleSlug || null, isLeetcode: true,
     }]);
     setExpandedQ(prev => ({ ...prev, [id]: false }));
@@ -285,6 +294,7 @@ export default function Interviews({ token }: InterviewsProps) {
         headers: { 'Content-Type': 'application/json', ...hdr() },
         body: JSON.stringify({
           title: title.trim(), description: description.trim(), durationMinutes, isTemplate: true,
+          enableNoraAI, noraVoiceStyle, interviewLanguage, allowCandidateLangChoice,
           questions: questions.map(q => ({
             title: q.title || q.text?.slice(0, 60) || 'Question', text: q.text || q.title || '',
             type: q.type || 'HR', difficulty: q.difficulty || 'MEDIUM',
@@ -315,13 +325,19 @@ export default function Interviews({ token }: InterviewsProps) {
   const openEdit = (iv: any) => {
     setEditingId(iv.id); setTitle(iv.title || ''); setDescription(iv.description || '');
     setDurationMinutes(iv.durationMinutes || 30);
+    setEnableNoraAI(iv.enableNoraAI !== false);
+    setNoraVoiceStyle(iv.noraVoiceStyle || 'professional');
+    setInterviewLanguage(iv.interviewLanguage || 'en');
+    setAllowCandidateLangChoice(iv.allowCandidateLangChoice !== false);
     setQuestions((iv.questions || []).map((q: any) => ({ ...q, _tempId: q.id })));
     setModalError(''); setShowModal(true);
   };
 
   const closeModal = () => {
     setShowModal(false); setEditingId(null); setTitle(''); setDescription('');
-    setDurationMinutes(30); setQuestions([]); setShowBank(false);
+    setDurationMinutes(30); setEnableNoraAI(true); setNoraVoiceStyle('professional');
+    setInterviewLanguage('en'); setAllowCandidateLangChoice(true);
+    setQuestions([]); setShowBank(false);
     setModalError(''); setLcError(''); setExpandedQ({});
   };
 
@@ -419,6 +435,11 @@ export default function Interviews({ token }: InterviewsProps) {
                   <div style={{ display: 'flex', flexWrap: 'wrap' as any, gap: 5 }}>
                     <Badge color="#2563eb">{iv.durationMinutes}m</Badge>
                     <Badge color="#10b981">{qc} Q{qc !== 1 ? 's' : ''}</Badge>
+                    {iv.enableNoraAI !== false && <Badge color="#7c3aed">✦ Nora AI</Badge>}
+                    {(() => {
+                      const lc = UI_LANGUAGES.find(l => l.code === (iv.interviewLanguage || 'en')) || UI_LANGUAGES[0];
+                      return <Badge color="#0891b2">{lc.flag} {lc.name}</Badge>;
+                    })()}
                     {cc > 0 && <Badge color="#8b5cf6">{cc} Coding</Badge>}
                     {bc > 0 && <Badge color="#f59e0b">{bc} Behavioral</Badge>}
                   </div>
@@ -536,6 +557,15 @@ export default function Interviews({ token }: InterviewsProps) {
               <div>
                 <Label>Candidate Full Name *</Label>
                 <FieldInput value={candName} onChange={setCandName} placeholder="e.g. Alex Mercer" />
+              </div>
+
+              <div>
+                <Label>Invite &amp; Nora AI Language</Label>
+                <FieldSelect value={inviteLang} onChange={(v: string) => setInviteLang(v)} style={{ width: '100%' }}>
+                  {UI_LANGUAGES.map(l => (
+                    <option key={l.code} value={l.code}>{l.flag} {l.nativeName} ({l.name})</option>
+                  ))}
+                </FieldSelect>
               </div>
 
               {(inviteChannel === 'both' || inviteChannel === 'email') && (
@@ -712,6 +742,47 @@ export default function Interviews({ token }: InterviewsProps) {
               </div>
               <div><Label>Description (optional)</Label><FieldInput value={description} onChange={setDescription} placeholder="Role context for recruiters..." /></div>
 
+              {/* Nora AI & International Language Configuration */}
+              <div style={s({ background: 'rgba(79,70,229,0.06)', border: '1px solid rgba(79,70,229,0.2)', borderRadius: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 })}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Sparkles size={15} color="#4f46e5" />
+                    <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-primary)' }}>Nora AI Voice Interviewer &amp; International Language</span>
+                  </div>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', color: enableNoraAI ? '#10b981' : 'var(--text-secondary)' }}>
+                    <input type="checkbox" checked={enableNoraAI} onChange={e => setEnableNoraAI(e.target.checked)} />
+                    Enable Live Nora AI
+                  </label>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+                  <div>
+                    <Label>Default Language</Label>
+                    <div data-no-translate="true">
+                      <FieldSelect value={interviewLanguage} onChange={(v: string) => setInterviewLanguage(v)} style={{ width: '100%' }}>
+                        {UI_LANGUAGES.map(l => (
+                          <option key={l.code} value={l.code}>{l.flag} {l.nativeName}</option>
+                        ))}
+                      </FieldSelect>
+                    </div>
+                  </div>
+                  <div>
+                    <Label>Nora Voice Persona</Label>
+                    <FieldSelect value={noraVoiceStyle} onChange={(v: string) => setNoraVoiceStyle(v)} style={{ width: '100%' }} disabled={!enableNoraAI}>
+                      <option value="professional">Professional &amp; Crisp</option>
+                      <option value="friendly">Friendly &amp; Supportive</option>
+                      <option value="strict">Senior FAANG Bar</option>
+                    </FieldSelect>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: 6 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer', color: 'var(--text-secondary)' }}>
+                      <input type="checkbox" checked={allowCandidateLangChoice} onChange={e => setAllowCandidateLangChoice(e.target.checked)} />
+                      Allow candidate to switch language
+                    </label>
+                  </div>
+                </div>
+              </div>
+
               <div style={s({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 14 })}>
                 <h4 style={s({ fontSize: '0.88rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0 })}>Questions <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>({questions.length})</span></h4>
                 <div style={{ display: 'flex', gap: 8 }}>
@@ -754,7 +825,7 @@ export default function Interviews({ token }: InterviewsProps) {
                       <div style={s({ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 240, overflowY: 'auto', paddingRight: 4 })}>
                         {lcLoading ? <p style={{ textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', padding: '20px 0' }}>Loading {lcDiff === 'ALL' ? '3000+' : lcDiff} problems...</p>
                           : lcProblems.length === 0 ? <p style={{ textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.8rem', padding: '20px 0' }}>No problems found</p>
-                          : lcProblems.map(p => {
+                          : lcProblems.slice(0, 80).map(p => {
                             const added = questions.some(q => q.leetcodeId === parseInt(p.questionFrontendId || p.id));
                             const dc = DIFF_COLOR[(p.difficulty || '').toUpperCase()] || '#94a3b8';
                             return (
@@ -767,7 +838,7 @@ export default function Interviews({ token }: InterviewsProps) {
                             );
                           })}
                       </div>
-                      {lcTotal > 0 && !lcLoading && <p style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', margin: 0, fontWeight: 600 }}>{lcTotal.toLocaleString()} problems loaded</p>}
+                      {lcTotal > 0 && !lcLoading && <p style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', margin: 0, fontWeight: 600 }}>Showing {Math.min(80, lcProblems.length)} of {lcTotal.toLocaleString()} problems (use Search to filter)</p>}
                     </>
                   )}
 

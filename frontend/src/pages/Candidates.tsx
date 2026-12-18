@@ -5,8 +5,9 @@ import {
   TrendingUp, Sliders, CheckCircle, Copy, AlertTriangle,
   Play, X, BarChart3, Code2, Clock, Zap, Brain,
   CheckCircle2, XCircle, AlertCircle, ChevronDown, ChevronUp, Loader2,
-  Target, PercentSquare, Hash, Search, Share2, Trash2, Eye
+  Target, PercentSquare, Hash, Search, Share2, Trash2, Eye, Sparkles, Globe
 } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
 
 interface CandidatesProps { token: string; user?: any; }
 
@@ -408,6 +409,28 @@ export default function Candidates({ token, user }: CandidatesProps) {
   const [overrideFeedback, setOverrideFeedback] = useState('');
 
   const [expandedSession, setExpandedSession] = useState<string | null>(null);
+  const { lang, langConfig } = useI18n();
+  const [translatedTranscripts, setTranslatedTranscripts] = useState<Record<string, string>>({});
+  const [translatingSessId, setTranslatingSessId] = useState<string | null>(null);
+
+  const handleTranslateNoraTranscript = async (sessId: string, turns: any[]) => {
+    setTranslatingSessId(sessId);
+    try {
+      const plain = turns.map(t => `${t.role === 'nora' ? 'Nora AI' : 'Candidate'}: ${t.text}`).join('\n');
+      const res = await fetch('/api/nora/translate-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ text: plain, targetLanguage: lang }),
+      });
+      const data = await res.json();
+      if (res.ok && data.translated) {
+        setTranslatedTranscripts(prev => ({ ...prev, [sessId]: data.translated }));
+      }
+    } catch {}
+    finally {
+      setTranslatingSessId(null);
+    }
+  };
 
   // Candidate Decision Mail State
   const [showDecisionModal, setShowDecisionModal] = useState(false);
@@ -445,6 +468,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
           decision: decisionType,
           subject: decisionSubject,
           message: decisionMessage,
+          language: lang,
         }),
       });
       const data = await res.json();
@@ -1998,6 +2022,56 @@ export default function Candidates({ token, user }: CandidatesProps) {
                                     <source src={sessionVideoUrl} type="video/mp4" />
                                     Your browser does not support HTML5 video playback.
                                   </video>
+                                </div>
+                              );
+                            })()}
+
+                            {/* Nora AI Live Interview Transcript & Cross-Language Report */}
+                            {(() => {
+                              let turns: any[] = [];
+                              try { turns = sess.noraTranscript ? JSON.parse(sess.noraTranscript) : []; } catch { turns = []; }
+                              if (!Array.isArray(turns) || turns.length === 0) return null;
+                              return (
+                                <div style={{ background: 'rgba(79,70,229,0.05)', border: '1px solid rgba(79,70,229,0.2)', borderRadius: 12, padding: 14, marginBottom: 16 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                      <Sparkles style={{ width: 15, height: 15, color: '#4f46e5' }} />
+                                      <span style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                                        Nora AI Voice Interview Transcript ({(sess.candidateLanguage || 'en').toUpperCase()})
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTranslateNoraTranscript(sess.id, turns)}
+                                      disabled={translatingSessId === sess.id}
+                                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 10px', borderRadius: 7, border: '1px solid rgba(79,70,229,0.3)', background: 'var(--bg-card)', color: '#4f46e5', fontSize: '0.7rem', fontWeight: 800, cursor: 'pointer' }}
+                                    >
+                                      <Globe style={{ width: 12, height: 12 }} />
+                                      {translatingSessId === sess.id ? 'Translating...' : `Translate to ${langConfig.nativeName}`}
+                                    </button>
+                                  </div>
+
+                                  {translatedTranscripts[sess.id] ? (
+                                    <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'Inter, sans-serif', fontSize: '0.78rem', lineHeight: 1.55, color: 'var(--text-primary)', background: 'var(--bg-primary)', padding: 10, borderRadius: 8, border: '1px solid var(--border)' }}>
+                                      {translatedTranscripts[sess.id]}
+                                    </pre>
+                                  ) : (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 200, overflowY: 'auto' }}>
+                                      {turns.map((turn: any, ti: number) => (
+                                        <div key={ti} style={{ fontSize: '0.77rem', padding: '7px 10px', borderRadius: 8, background: turn.role === 'nora' ? 'rgba(79,70,229,0.08)' : 'var(--bg-primary)', border: '1px solid var(--border)' }}>
+                                          <strong style={{ color: turn.role === 'nora' ? '#4f46e5' : '#2563eb', fontSize: '0.68rem', textTransform: 'uppercase' }}>
+                                            {turn.role === 'nora' ? '✦ Nora AI' : '👤 Candidate'}:
+                                          </strong>{' '}
+                                          <span style={{ color: 'var(--text-primary)' }}>{turn.text}</span>
+                                          {turn.englishTranslation && (
+                                            <div style={{ marginTop: 4, fontSize: '0.72rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                                              EN: {turn.englishTranslation}
+                                            </div>
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })()}

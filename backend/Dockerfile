@@ -46,6 +46,7 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package*.json ./
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/dist ./dist
+COPY data ./data
 
 # Create persistent uploads directory and set permissions
 RUN mkdir -p /app/uploads && chown -R node:node /app

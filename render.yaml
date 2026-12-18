@@ -19,7 +19,21 @@ services:
         sync: false
       - key: RAZORPAY_KEY_SECRET
         sync: false
-      - key: STRIPE_SECRET_KEY
+      - key: DODO_PAYMENTS_API_KEY
+        sync: false
+      - key: DODO_PAYMENTS_WEBHOOK_KEY
+        sync: false
+      - key: DODO_ENVIRONMENT
+        value: live_mode
+      - key: DODO_PRODUCT_STUDENT
+        sync: false
+      - key: DODO_PRODUCT_STUDENT_PRO
+        sync: false
+      - key: DODO_PRODUCT_ORGANISATION
+        sync: false
+      - key: DODO_PRODUCT_GLOBAL_GROWTH
+        sync: false
+      - key: DODO_PRODUCT_ENTERPRISE
         sync: false
       - key: FRONTEND_URL
         sync: false

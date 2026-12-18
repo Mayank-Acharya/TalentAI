@@ -1,4 +1,6 @@
 import { Router, Response } from 'express';
+import fs from 'fs';
+import path from 'path';
 import https from 'https';
 import { authenticateToken, AuthRequest } from '../middleware/auth';
 import { getCPCatalog, findCPProblemBySlugOrId, VERBATIM_CP_CATALOG } from '../services/cpCatalog';
@@ -1361,6 +1363,8 @@ export function enrichProblem(p: any) {
       diagram: rich.diagram,
       leetcodeId: parseInt(key) || null,
       leetcodeSlug: slug,
+      questionFrontendId: key,
+      titleSlug: slug,
       source: p.source || 'LEETCODE',
       officialUrl,
     };
@@ -1443,6 +1447,8 @@ export function enrichProblem(p: any) {
     referenceSolution: `function ${funcName}(${jsParam}) {\n  // Reference implementation\n}`,
     leetcodeId: parseInt(key) || null,
     leetcodeSlug: slug,
+    questionFrontendId: key,
+    titleSlug: slug,
     source: p.source || 'LEETCODE',
     officialUrl,
   };
@@ -1533,60 +1539,159 @@ function generateDetailedLeetCodeSpec(cleanTitleName: string, key: string, diff:
   return { fullText, oneLiner, examples, constraints };
 }
 
-// In-memory cache for LeetCode & Codeforces API
+// In-memory + disk cache for LeetCode & Codeforces API
 let cachedProblems: any[] = [];
 let cacheTimestamp = 0;
+let leetcodeFetchPromise: Promise<any[]> | null = null;
 let cachedCFProblems: any[] = [];
 let cfCacheTimestamp = 0;
 const CACHE_TTL_MS = 60 * 60 * 1000;
+const DISK_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+function resolveLeetCodeCachePath(): string {
+  const candidates = [
+    path.resolve(__dirname, '../../data/leetcode-problems.json'),
+    path.resolve(process.cwd(), 'data/leetcode-problems.json'),
+    path.resolve(process.cwd(), 'backend/data/leetcode-problems.json'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return candidates[0];
+}
+
+async function fetchLeetCodeBatch(skip: number, categorySlug = 'algorithms'): Promise<{ total: number; questions: any[] }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch('https://leetcode.com/graphql', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+        'Referer': 'https://leetcode.com/problemset/',
+        'Origin': 'https://leetcode.com',
+      },
+      body: JSON.stringify({
+        query: `query problemsetQuestionList($categorySlug: String, $limit: Int, $skip: Int, $filters: QuestionListFilterInput) {
+          problemsetQuestionList: questionList(categorySlug: $categorySlug, limit: $limit, skip: $skip, filters: $filters) {
+            total: totalNum
+            questions: data {
+              frontendQuestionId: questionFrontendId
+              title
+              titleSlug
+              difficulty
+              paidOnly: isPaidOnly
+            }
+          }
+        }`,
+        variables: { categorySlug, skip, limit: 100, filters: {} },
+      }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json: any = await res.json();
+    const list = json?.data?.problemsetQuestionList;
+    return {
+      total: Number(list?.total || 0),
+      questions: Array.isArray(list?.questions) ? list.questions : [],
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchLeetCodeCatalogFromGraphQL(): Promise<any[]> {
+  const first = await fetchLeetCodeBatch(0, 'algorithms');
+  const total = first.total || 0;
+  if (!total || first.questions.length === 0) return [];
+
+  const allRaw: any[] = [...first.questions];
+  const skips: number[] = [];
+  for (let s = 100; s < total; s += 100) skips.push(s);
+
+  for (let i = 0; i < skips.length; i += 8) {
+    const chunk = skips.slice(i, i + 8);
+    const results = await Promise.all(
+      chunk.map((skip) => fetchLeetCodeBatch(skip, 'algorithms').catch(() => ({ total: 0, questions: [] })))
+    );
+    for (const r of results) {
+      if (r.questions.length > 0) allRaw.push(...r.questions);
+    }
+  }
+
+  const seen = new Set<string>();
+  const freeProblems: any[] = [];
+  for (const q of allRaw) {
+    if (q.paidOnly) continue;
+    const fid = String(q.frontendQuestionId || '');
+    if (!fid || seen.has(fid)) continue;
+    seen.add(fid);
+    freeProblems.push({
+      questionFrontendId: fid,
+      title: q.title,
+      titleSlug: q.titleSlug,
+      difficulty: q.difficulty,
+      source: 'LEETCODE',
+      paidOnly: false,
+    });
+  }
+
+  if (freeProblems.length > 100) {
+    try {
+      const cachePath = resolveLeetCodeCachePath();
+      fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+      fs.writeFileSync(cachePath, JSON.stringify(freeProblems), 'utf8');
+    } catch { /* ignore read-only disk */ }
+  }
+  return freeProblems;
+}
 
 export const fetchAllProblems = (): Promise<any[]> => {
-  return new Promise((resolve) => {
-    if (cachedProblems.length > 0 && Date.now() - cacheTimestamp < CACHE_TTL_MS) {
-      return resolve(cachedProblems);
-    }
+  if (cachedProblems.length > 100 && Date.now() - cacheTimestamp < CACHE_TTL_MS) {
+    return Promise.resolve(cachedProblems);
+  }
 
-    const options = {
-      hostname: 'leetcode.com',
-      path: '/api/problems/algorithms/',
-      method: 'GET',
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; TalentAI-bot)',
-        'Accept': 'application/json',
-      },
-      timeout: 10000,
-    };
-
-    const req = https.request(options, (res) => {
-      let rawData = '';
-      res.on('data', (chunk) => (rawData += chunk));
-      res.on('end', () => {
-        try {
-          const json = JSON.parse(rawData);
-          const problems = (json.stat_status_pairs || [])
-            .filter((p: any) => !p.paid_only)
-            .map((p: any) => ({
-              questionFrontendId: String(p.stat.frontend_question_id),
-              title: p.stat.question__title,
-              titleSlug: p.stat.question__title_slug,
-              difficulty: p.difficulty.level === 1 ? 'Easy' : p.difficulty.level === 2 ? 'Medium' : 'Hard',
-              source: 'LEETCODE',
-              paidOnly: p.paid_only,
-            }));
-
-          cachedProblems = problems;
-          cacheTimestamp = Date.now();
-          resolve(problems);
-        } catch {
-          resolve(FALLBACK_PROBLEMS);
+  try {
+    const cachePath = resolveLeetCodeCachePath();
+    if (fs.existsSync(cachePath)) {
+      const stat = fs.statSync(cachePath);
+      const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+      if (Array.isArray(parsed) && parsed.length > 100) {
+        cachedProblems = parsed;
+        cacheTimestamp = Date.now();
+        // Refresh stale disk cache silently in background
+        if (Date.now() - stat.mtimeMs > DISK_CACHE_MAX_AGE_MS && !leetcodeFetchPromise) {
+          leetcodeFetchPromise = fetchLeetCodeCatalogFromGraphQL()
+            .then((fresh) => {
+              if (fresh.length > 100) {
+                cachedProblems = fresh;
+                cacheTimestamp = Date.now();
+              }
+              return cachedProblems;
+            })
+            .catch(() => cachedProblems)
+            .finally(() => { leetcodeFetchPromise = null; });
         }
-      });
-    });
+        return Promise.resolve(cachedProblems);
+      }
+    }
+  } catch { /* fall through to live GraphQL */ }
 
-    req.on('error', () => resolve(FALLBACK_PROBLEMS));
-    req.on('timeout', () => { req.destroy(); resolve(FALLBACK_PROBLEMS); });
-    req.end();
-  });
+  if (leetcodeFetchPromise) return leetcodeFetchPromise;
+  leetcodeFetchPromise = fetchLeetCodeCatalogFromGraphQL()
+    .then((problems) => {
+      if (problems.length > 0) {
+        cachedProblems = problems;
+        cacheTimestamp = Date.now();
+        return problems;
+      }
+      return cachedProblems.length > 0 ? cachedProblems : FALLBACK_PROBLEMS;
+    })
+    .catch(() => (cachedProblems.length > 0 ? cachedProblems : FALLBACK_PROBLEMS))
+    .finally(() => { leetcodeFetchPromise = null; });
+
+  return leetcodeFetchPromise;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2001,7 +2106,7 @@ export const getQuestionCountForDuration = (durationMinutes: number): number => 
 // -------------------------------------------------------------------------
 
 // GET /api/leetcode/problems (Supports LeetCode + CP filtering)
-router.get('/problems', authenticateToken, async (req: AuthRequest, res: Response) => {
+router.get('/problems', async (req: AuthRequest, res: Response) => {
   const { difficulty, search, source = 'ALL', page = '1', limit = '50' } = req.query;
 
   try {
@@ -2030,9 +2135,28 @@ router.get('/problems', authenticateToken, async (req: AuthRequest, res: Respons
     const start = (pageNum - 1) * limitNum;
     const paginated = filtered.slice(start, start + limitNum);
 
+    const fullMode = req.query.full === 'true' || limitNum < 200;
     const enriched = paginated.map((p) => {
       if (p.source === 'CP' || p.source === 'CODEFORCES') {
         return enrichCPProblem(p);
+      }
+      if (!fullMode) {
+        const key = String(p.questionFrontendId || p.id || '');
+        const rawTitle = p.title || p.name || `Problem #${key}`;
+        const slug = p.titleSlug || p.slug || titleToSlug(rawTitle);
+        const diff = (p.difficulty || 'MEDIUM').toUpperCase();
+        return {
+          id: key,
+          questionFrontendId: key,
+          leetcodeId: parseInt(key) || null,
+          title: rawTitle,
+          titleSlug: slug,
+          leetcodeSlug: slug,
+          difficulty: diff,
+          type: 'CODING',
+          source: p.source || 'LEETCODE',
+          officialUrl: slug ? `https://leetcode.com/problems/${slug}/` : 'https://leetcode.com/problemset/all/',
+        };
       }
       return enrichProblem(p);
     });
@@ -2128,7 +2252,7 @@ export function stripHtml(html: string = ''): string {
 }
 
 // GET /api/leetcode/problem/:slug
-router.get('/problem/:slug', authenticateToken, async (req: AuthRequest, res: Response) => {
+router.get('/problem/:slug', async (req: AuthRequest, res: Response) => {
   const { slug: rawSlug } = req.params;
   const slug = rawSlug
     .replace(/-leetcode-\d+$/i, '')
@@ -2427,11 +2551,11 @@ const handleCPDetail = async (req: AuthRequest, res: Response) => {
   });
 };
 
-router.get('/cp/:contestId/:index', authenticateToken, handleCPDetail);
-router.get('/codeforces/:contestId/:index', authenticateToken, handleCPDetail);
+router.get('/cp/:contestId/:index', handleCPDetail);
+router.get('/codeforces/:contestId/:index', handleCPDetail);
 
 // GET /api/leetcode/behavioral
-router.get('/behavioral', authenticateToken, (req: AuthRequest, res: Response) => {
+router.get('/behavioral', (req: AuthRequest, res: Response) => {
   const questions = [
     {
       questionFrontendId: 'B1', title: 'Tell me about a time you failed', type: 'BEHAVIORAL', difficulty: 'Medium',

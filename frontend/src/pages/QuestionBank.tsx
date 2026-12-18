@@ -43,8 +43,17 @@ import {
   FileText,
   GripVertical,
   Move,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  Monitor,
+  MonitorOff,
 } from "lucide-react";
 import { CP31_DATA, CP31_RATINGS, CP31Problem } from "../data/cp31Sheet";
+import NoraAvatar from "../components/NoraAvatar";
+import { useI18n, translateStructuredProblemAPI } from "../i18n/I18nContext";
+import { speakNoraFemale, captureVideoFrameBase64 } from "../utils/noraMedia";
 
 interface QuestionBankProps {
   token?: string;
@@ -229,7 +238,7 @@ function mapLCProblem(p: any) {
 }
 
 /* ── Formatted LeetCode Description Renderer ──────────────── */
-function FormattedLeetCodeDescription({ text, examples, constraints }: { text: string; examples?: any[]; constraints?: any[] }) {
+function FormattedLeetCodeDescription({ text, examples, constraints, noTranslateContent = false }: { text: string; examples?: any[]; constraints?: any[]; noTranslateContent?: boolean }) {
   if (!text) return null;
 
   const rawParagraphs = text.split('\n\n').filter(Boolean);
@@ -272,7 +281,7 @@ function FormattedLeetCodeDescription({ text, examples, constraints }: { text: s
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Description text */}
-      <div>
+      <div data-no-translate={noTranslateContent ? "true" : undefined}>
         {rawParagraphs.map((p, idx) => (
           <React.Fragment key={idx}>
             {renderFormattedParagraph(p)}
@@ -297,16 +306,16 @@ function FormattedLeetCodeDescription({ text, examples, constraints }: { text: s
               </div>
               <div style={{ fontSize: '0.78rem', fontFamily: 'monospace', color: 'var(--text-primary)', background: 'var(--bg-card)', padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border)' }}>
                 <strong style={{ color: 'var(--text-muted)' }}>Input: </strong>
-                <span style={{ color: '#10b981', fontWeight: 700 }}>{ex.input || 'nums = [3,1,3,2,1,3]'}</span>
+                <span data-no-translate="true" style={{ color: '#10b981', fontWeight: 700 }}>{ex.input || 'nums = [3,1,3,2,1,3]'}</span>
               </div>
               <div style={{ fontSize: '0.78rem', fontFamily: 'monospace', color: 'var(--text-primary)', background: 'var(--bg-card)', padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border)' }}>
                 <strong style={{ color: 'var(--text-muted)' }}>Output: </strong>
-                <span style={{ color: '#2563eb', fontWeight: 700 }}>{ex.output || '[1,2,3,1,3,3]'}</span>
+                <span data-no-translate="true" style={{ color: '#2563eb', fontWeight: 700 }}>{ex.output || '[1,2,3,1,3,3]'}</span>
               </div>
               {ex.explanation && (
                 <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.6, padding: '4px 2px' }}>
                   <strong style={{ color: 'var(--text-muted)' }}>Explanation: </strong>
-                  {ex.explanation}
+                  <span data-no-translate={noTranslateContent ? 'true' : undefined}>{ex.explanation}</span>
                 </div>
               )}
             </div>
@@ -320,7 +329,7 @@ function FormattedLeetCodeDescription({ text, examples, constraints }: { text: s
           <h4 style={{ fontSize: '0.78rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 8 }}>
             Constraints
           </h4>
-          <div style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 14, padding: '12px 16px' }}>
+          <div data-no-translate={noTranslateContent ? 'true' : undefined} style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 14, padding: '12px 16px' }}>
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.8, fontFamily: 'monospace' }}>
               {constraints.map((c: string, i: number) => (
                 <li key={i}>{c}</li>
@@ -572,34 +581,85 @@ export default function QuestionBank({ token }: QuestionBankProps) {
 
   // Practice workspace state
   const [activePracticeQ, setActivePracticeQ] = useState<any | null>(null);
+  const [translatedPracticeQ, setTranslatedPracticeQ] = useState<any | null>(null);
+  const [translatingProblem, setTranslatingProblem] = useState(false);
   const [practiceLang, setPracticeLang] = useState("cpp");
   const [practiceCode, setPracticeCode] = useState(STARTER_TEMPLATES["cpp"]);
   const [calendarRefreshTrigger, setCalendarRefreshTrigger] = useState(0);
 
-  // Floating Dora AI Assistant state & Movable Coordinates
-  const getDefaultDoraPos = () => {
+  // Floating Nora AI Assistant state & Movable Coordinates
+  const { lang, langConfig } = useI18n();
+
+  // Automatically translate opened coding/DSA/CP problem whenever UI language changes
+  useEffect(() => {
+    if (!activePracticeQ || lang === "en") {
+      setTranslatedPracticeQ(null);
+      setTranslatingProblem(false);
+      return;
+    }
+    // Wait for remote LeetCode statement fetch so we never cache/translate placeholder text
+    if (activePracticeQ.detailsLoaded === false) {
+      setTranslatingProblem(true);
+      return;
+    }
+    let cancelled = false;
+    setTranslatingProblem(true);
+    translateStructuredProblemAPI({
+      cacheKey: activePracticeQ.id,
+      title: activePracticeQ.title,
+      text: activePracticeQ.text,
+      oneLiner: activePracticeQ.oneLiner,
+      examples: activePracticeQ.examples,
+      constraints: activePracticeQ.constraints,
+      optimalApproach: activePracticeQ.optimalApproach,
+      targetLanguage: lang,
+    })
+      .then((tr) => {
+        if (!cancelled && tr) {
+          setTranslatedPracticeQ({
+            ...activePracticeQ,
+            id: activePracticeQ.id,
+            lang,
+            title: tr.title || activePracticeQ.title,
+            text: tr.text || activePracticeQ.text,
+            oneLiner: tr.oneLiner || activePracticeQ.oneLiner,
+            examples: Array.isArray(tr.examples) && tr.examples.length > 0 ? tr.examples : activePracticeQ.examples,
+            constraints: Array.isArray(tr.constraints) && tr.constraints.length > 0 ? tr.constraints : activePracticeQ.constraints,
+            optimalApproach: tr.optimalApproach || activePracticeQ.optimalApproach,
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setTranslatingProblem(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePracticeQ?.id, activePracticeQ?.text, activePracticeQ?.detailsLoaded, lang]);
+  const getDefaultNoraPos = () => {
     if (typeof window !== "undefined") {
       return {
-        x: Math.max(20, window.innerWidth - 305),
-        y: Math.max(20, window.innerHeight - 135),
+        x: Math.max(20, window.innerWidth - 315),
+        y: Math.max(20, window.innerHeight - 140),
       };
     }
     return { x: 800, y: 650 };
   };
 
-  const [doraOpen, setDoraOpen] = useState(false);
-  const [doraPos, setDoraPos] = useState(getDefaultDoraPos);
-  const [isDraggingDora, setIsDraggingDora] = useState(false);
+  const [noraOpen, setNoraOpen] = useState(false);
+  const [noraPos, setNoraPos] = useState(getDefaultNoraPos);
+  const [isDraggingNora, setIsDraggingNora] = useState(false);
   const dragStartRef = React.useRef({ mouseX: 0, mouseY: 0, posX: 0, posY: 0 });
-  const hasUserMovedDora = React.useRef(false);
+  const hasUserMovedNora = React.useRef(false);
 
-  // Place Dora at bottom-right (above submit bar) by default, matching user screen layout
+  // Place Nora at bottom-right (above submit bar) by default
   useEffect(() => {
     const handleResize = () => {
-      if (!hasUserMovedDora.current && typeof window !== "undefined") {
-        setDoraPos({
-          x: Math.max(20, window.innerWidth - 305),
-          y: Math.max(20, window.innerHeight - 135),
+      if (!hasUserMovedNora.current && typeof window !== "undefined") {
+        setNoraPos({
+          x: Math.max(20, window.innerWidth - 315),
+          y: Math.max(20, window.innerHeight - 140),
         });
       }
     };
@@ -608,22 +668,22 @@ export default function QuestionBank({ token }: QuestionBankProps) {
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-  const handleDoraDragStart = (e: React.MouseEvent | React.TouchEvent) => {
+  const handleNoraDragStart = (e: React.MouseEvent | React.TouchEvent) => {
     if ('button' in e && (e as React.MouseEvent).button !== 0) return;
-    setIsDraggingDora(true);
-    hasUserMovedDora.current = true;
+    setIsDraggingNora(true);
+    hasUserMovedNora.current = true;
     const clientX = 'touches' in e ? e.touches[0].clientX : (e as React.MouseEvent).clientX;
     const clientY = 'touches' in e ? e.touches[0].clientY : (e as React.MouseEvent).clientY;
     dragStartRef.current = {
       mouseX: clientX,
       mouseY: clientY,
-      posX: doraPos.x,
-      posY: doraPos.y,
+      posX: noraPos.x,
+      posY: noraPos.y,
     };
   };
 
   useEffect(() => {
-    if (!isDraggingDora) return;
+    if (!isDraggingNora) return;
 
     const handleMouseMove = (e: MouseEvent | TouchEvent) => {
       const clientX = 'touches' in e ? e.touches[0].clientX : (e as MouseEvent).clientX;
@@ -631,17 +691,17 @@ export default function QuestionBank({ token }: QuestionBankProps) {
       const dx = clientX - dragStartRef.current.mouseX;
       const dy = clientY - dragStartRef.current.mouseY;
 
-      const maxX = Math.max(10, window.innerWidth - 320);
+      const maxX = Math.max(10, window.innerWidth - 330);
       const maxY = Math.max(10, window.innerHeight - 80);
 
       const nextX = Math.max(10, Math.min(maxX, dragStartRef.current.posX + dx));
       const nextY = Math.max(10, Math.min(maxY, dragStartRef.current.posY + dy));
 
-      setDoraPos({ x: nextX, y: nextY });
+      setNoraPos({ x: nextX, y: nextY });
     };
 
     const handleMouseUp = () => {
-      setIsDraggingDora(false);
+      setIsDraggingNora(false);
     };
 
     window.addEventListener('mousemove', handleMouseMove);
@@ -655,35 +715,82 @@ export default function QuestionBank({ token }: QuestionBankProps) {
       window.removeEventListener('touchmove', handleMouseMove);
       window.removeEventListener('touchend', handleMouseUp);
     };
-  }, [isDraggingDora]);
+  }, [isDraggingNora]);
 
-  const [doraPermissionAllowed, setDoraPermissionAllowed] = useState(false);
-  const [doraModel, setDoraModel] = useState<'qwen' | 'deepseek' | 'llama' | 'gemini' | 'free'>('qwen');
+  const [noraPermissionAllowed, setNoraPermissionAllowed] = useState(true);
+  const [noraModel, setNoraModel] = useState<'gemini' | 'qwen' | 'deepseek' | 'llama' | 'free'>('gemini');
   const [userApiKey, setUserApiKey] = useState(() => {
-    try { return localStorage.getItem('dora_user_api_key') || ''; } catch { return ''; }
+    try { return localStorage.getItem('nora_user_api_key') || ''; } catch { return ''; }
   });
   const [showApiKeyInput, setShowApiKeyInput] = useState(false);
-  const [doraMessages, setDoraMessages] = useState<Array<{ role: 'user' | 'dora'; text: string }>>([
+  const [noraStatus, setNoraStatus] = useState<'IDLE' | 'SPEAKING' | 'LISTENING' | 'THINKING'>('IDLE');
+  const [noraMuted, setNoraMuted] = useState(false);
+  const [noraScreenStream, setNoraScreenStream] = useState<MediaStream | null>(null);
+  const noraScreenVideoRef = React.useRef<HTMLVideoElement>(null);
+  const [noraMessages, setNoraMessages] = useState<Array<{ role: 'user' | 'nora'; text: string }>>([
     {
-      role: 'dora',
-      text: "Hi! I'm Dora, your AI Socratic coding assistant 🤖. Powered by real LLM inference engines (Qwen 2.5 Coder, DeepSeek R1, Gemini). I can inspect your Monaco code on screen line-by-line! Ask me about any specific line (e.g. type 'line 9'), 'now see', or click 'Inspect Code'."
+      role: 'nora',
+      text: "Hi! I'm Nora, your senior female AI technical mentor. Powered by Gemini 3.5 Flash & Screen Vision—share your screen or ask me about any line in your editor (e.g. 'line 9', 'now see', or click 'Inspect Code')."
     }
   ]);
-  const [doraInput, setDoraInput] = useState('');
-  const [doraLoading, setDoraLoading] = useState(false);
+  const [noraInput, setNoraInput] = useState('');
+  const [noraLoading, setNoraLoading] = useState(false);
 
-  const handleSendDoraMessage = async (msgText?: string) => {
-    const textToSend = msgText || doraInput;
-    if (!textToSend.trim() || doraLoading) return;
+  useEffect(() => {
+    if (noraScreenVideoRef.current && noraScreenStream) {
+      noraScreenVideoRef.current.srcObject = noraScreenStream;
+    }
+  }, [noraScreenStream, noraOpen]);
+
+  const toggleNoraScreenShare = async () => {
+    if (noraScreenStream) {
+      noraScreenStream.getTracks().forEach(tr => tr.stop());
+      setNoraScreenStream(null);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => setNoraScreenStream(null));
+      setNoraScreenStream(stream);
+      setNoraPermissionAllowed(true);
+    } catch {}
+  };
+
+  const toggleNoraVoice = () => {
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      alert('Voice recognition requires Chrome or Edge.');
+      return;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+    const rec = new SpeechRec();
+    rec.lang = langConfig.speechLocale;
+    rec.onstart = () => setNoraStatus('LISTENING');
+    rec.onresult = (e: any) => {
+      const txt = e.results?.[0]?.[0]?.transcript;
+      if (txt) handleSendNoraMessage(txt);
+      else setNoraStatus('IDLE');
+    };
+    rec.onerror = () => setNoraStatus('IDLE');
+    rec.onend = () => setNoraStatus(p => (p === 'LISTENING' ? 'IDLE' : p));
+    rec.start();
+  };
+
+  const handleSendNoraMessage = async (msgText?: string) => {
+    const textToSend = msgText || noraInput;
+    if (!textToSend.trim() || noraLoading) return;
 
     const userMsgObj = { role: 'user' as const, text: textToSend };
-    const updatedHistory = [...doraMessages, userMsgObj];
-    setDoraMessages(updatedHistory);
-    setDoraInput('');
-    setDoraLoading(true);
+    const updatedHistory = [...noraMessages, userMsgObj];
+    setNoraMessages(updatedHistory);
+    setNoraInput('');
+    setNoraLoading(true);
+    setNoraStatus('THINKING');
+
+    const screenImageBase64 = noraScreenStream ? captureVideoFrameBase64(noraScreenVideoRef.current) : undefined;
 
     try {
-      const res = await fetch('/api/question-bank/dora-assistant', {
+      const res = await fetch('/api/question-bank/nora-assistant', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -694,23 +801,34 @@ export default function QuestionBank({ token }: QuestionBankProps) {
           problemText: activePracticeQ?.text || '',
           candidateCode: practiceCode,
           language: practiceLang,
+          uiLanguage: lang,
           userMessage: textToSend,
           chatHistory: updatedHistory,
-          modelProvider: doraModel,
+          modelProvider: noraModel,
           userApiKey: userApiKey.trim(),
+          screenImageBase64,
         }),
       });
 
       const data = await res.json();
-      if (res.ok && data.reply) {
-        setDoraMessages((prev) => [...prev, { role: 'dora', text: data.reply }]);
-      } else {
-        setDoraMessages((prev) => [...prev, { role: 'dora', text: "🤖 **Dora AI**: I inspected your code on screen! Check your variable initializations and loop boundaries." }]);
-      }
+      const reply = (res.ok && data.reply)
+        ? data.reply
+        : "✦ **Nora AI**: I inspected your code on screen! Check your variable initializations and loop boundaries.";
+      setNoraMessages((prev) => [...prev, { role: 'nora', text: reply }]);
+      await speakNoraFemale({
+        text: reply.replace(/[*`#]/g, ''),
+        lang,
+        speechLocale: langConfig.speechLocale,
+        muted: noraMuted,
+        onStart: () => setNoraStatus('SPEAKING'),
+        onEnd: () => setNoraStatus('IDLE'),
+      });
     } catch (e) {
-      setDoraMessages((prev) => [...prev, { role: 'dora', text: "🤖 **Dora AI**: Screen inspected! Check your main loop invariants and test with simple edge cases." }]);
+      const fallback = "✦ **Nora AI**: Screen inspected! Check your main loop invariants and test with simple edge cases.";
+      setNoraMessages((prev) => [...prev, { role: 'nora', text: fallback }]);
+      setNoraStatus('IDLE');
     } finally {
-      setDoraLoading(false);
+      setNoraLoading(false);
     }
   };
   const [isEvaluating, setIsEvaluating] = useState(false);
@@ -762,18 +880,27 @@ export default function QuestionBank({ token }: QuestionBankProps) {
     fetch(`/api/leetcode/problems?page=1&limit=4000&source=LEETCODE`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
-      .then((r) => r.json())
-      .then((d) => setLeetcodeQs(d.problems ? d.problems.map(mapLCProblem) : []))
-      .catch(() => setLcError("Could not load catalog problems."))
+      .then(async (r) => {
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || 'Could not load catalog problems.');
+        setLeetcodeQs(d.problems ? d.problems.map(mapLCProblem) : []);
+      })
+      .catch((err) => setLcError(err?.message || "Could not load catalog problems."))
       .finally(() => setLcLoading(false));
   }, [activeCategory, token]);
 
   // Fetch full details when opening practice workspace
   const handleOpenPractice = async (q: any) => {
     const targetSlug = q.titleSlug || q.slug || titleToSlug(q.title);
+    const needsRemoteDetails = Boolean(
+      targetSlug &&
+      !detailsCache[targetSlug] &&
+      (q.category === "LEETCODE" || q.category === "CP")
+    );
     const fullQ = {
       ...q,
       titleSlug: targetSlug,
+      detailsLoaded: !needsRemoteDetails,
       examples: Array.isArray(q.examples)
         ? q.examples
         : typeof q.examples === "string" ? JSON.parse(q.examples) : [],
@@ -787,13 +914,13 @@ export default function QuestionBank({ token }: QuestionBankProps) {
 
     setPracticeCode(STARTER_TEMPLATES["cpp"]);
     setPracticeResult(null);
-    setDoraMessages([
+    setNoraMessages([
       {
-        role: 'dora',
-        text: `Hi! I'm Dora, your AI Socratic coding assistant 🤖. Powered by real LLM inference engines (Qwen 2.5 Coder, DeepSeek R1, Gemini). I can inspect your Monaco code for "${q.title || 'this problem'}" line-by-line! Ask me about any specific line (e.g. type 'line 9'), 'now see', or click 'Inspect Code'.`
+        role: 'nora',
+        text: `Hi! I'm Nora, your senior female AI technical mentor. Powered by Gemini 3.5 Flash & Screen Vision—I can inspect your Monaco code and shared screen for "${q.title || 'this problem'}" line-by-line! Ask me about any specific line (e.g. 'line 9'), 'now see', or click 'Share Screen'.`
       }
     ]);
-    setDoraInput('');
+    setNoraInput('');
 
     if (targetSlug) {
       if (detailsCache[targetSlug]) {
@@ -814,6 +941,7 @@ export default function QuestionBank({ token }: QuestionBankProps) {
           optimalApproach: data.optimalApproach || prev.optimalApproach,
           referenceSolution: data.referenceSolution || prev.referenceSolution,
           officialUrl: data.officialUrl || prev.officialUrl,
+          detailsLoaded: true,
         }));
       } else {
         try {
@@ -839,10 +967,14 @@ export default function QuestionBank({ token }: QuestionBankProps) {
               optimalApproach: data.optimalApproach || prev.optimalApproach,
               referenceSolution: data.referenceSolution || prev.referenceSolution,
               officialUrl: data.officialUrl || prev.officialUrl,
+              detailsLoaded: true,
             }));
+          } else {
+            setActivePracticeQ((prev: any) => prev ? { ...prev, detailsLoaded: true } : prev);
           }
         } catch (e) {
           console.error("Failed to load full details", e);
+          setActivePracticeQ((prev: any) => prev ? { ...prev, detailsLoaded: true } : prev);
         }
       }
     }
@@ -886,6 +1018,7 @@ export default function QuestionBank({ token }: QuestionBankProps) {
           optimalApproach: activePracticeQ.optimalApproach,
           referenceSolution: activePracticeQ.referenceSolution,
           titleSlug: activePracticeQ.titleSlug || activePracticeQ.slug,
+          uiLanguage: lang,
         }),
       });
       const data = await res.json();
@@ -971,7 +1104,11 @@ export default function QuestionBank({ token }: QuestionBankProps) {
   if (activePracticeQ) {
     const langLabel =
       practiceLang === "cpp" ? "C++17" : practiceLang === "python" ? "Python 3" : practiceLang === "java" ? "Java 17" : "JavaScript";
-    const diffStyle = DIFF_COLOR[activePracticeQ.difficulty] || DIFF_COLOR.MEDIUM;
+    const displayQ =
+      lang !== "en" && translatedPracticeQ?.id === activePracticeQ.id && translatedPracticeQ?.lang === lang
+        ? translatedPracticeQ
+        : activePracticeQ;
+    const diffStyle = DIFF_COLOR[displayQ.difficulty] || DIFF_COLOR.MEDIUM;
     const currentAvailablePoints = 10;
 
     return (
@@ -999,32 +1136,37 @@ export default function QuestionBank({ token }: QuestionBankProps) {
               style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg-secondary)", color: "var(--text-primary)", cursor: "pointer", fontSize: "0.78rem", fontWeight: 700 }}>
               <ArrowLeft size={14} /> Back
             </button>
-            <span style={{ fontSize: "0.92rem", fontWeight: 800 }}>{activePracticeQ.title}</span>
+            <span data-no-translate={lang !== "en" ? "true" : undefined} style={{ fontSize: "0.92rem", fontWeight: 800 }}>{displayQ.title}</span>
             <span style={{ fontSize: "0.65rem", fontWeight: 800, padding: "3px 8px", borderRadius: 6, background: diffStyle.bg, color: diffStyle.c }}>
-              {activePracticeQ.difficulty}
+              {displayQ.difficulty}
             </span>
+            {translatingProblem && (
+              <span data-no-translate="true" style={{ fontSize: "0.68rem", fontWeight: 700, padding: "2px 8px", borderRadius: 99, background: "rgba(59,130,246,0.12)", color: "#2563eb" }}>
+                {langConfig.flag} Translating...
+              </span>
+            )}
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <button
-              onClick={() => setDoraOpen((v) => !v)}
+              onClick={() => setNoraOpen((v) => !v)}
               style={{
                 display: "flex",
                 alignItems: "center",
                 gap: 6,
                 padding: "6px 14px",
                 borderRadius: 10,
-                border: "1px solid rgba(168,85,247,0.4)",
-                background: doraOpen ? "linear-gradient(135deg, #a855f7, #7c3aed)" : "rgba(168,85,247,0.12)",
-                color: doraOpen ? "#fff" : "#a855f7",
+                border: "1px solid rgba(99,102,241,0.45)",
+                background: noraOpen ? "linear-gradient(135deg, #4f46e5, #2563eb)" : "rgba(79,70,229,0.12)",
+                color: noraOpen ? "#fff" : "#4f46e5",
                 cursor: "pointer",
                 fontSize: "0.75rem",
                 fontWeight: 800,
-                boxShadow: "0 4px 12px rgba(168,85,247,0.2)",
+                boxShadow: "0 4px 12px rgba(79,70,229,0.2)",
                 transition: "all 0.2s ease"
               }}>
-              <Brain size={14} />
-              Ask Dora AI {doraPermissionAllowed ? "(Screen Live 🟢)" : "(Screen & Code)"}
+              <Sparkles size={14} />
+              Ask Nora AI {noraScreenStream ? "(Screen Live 🟢)" : "(Screen & Code)"}
             </button>
             <span style={{ fontSize: "0.72rem", color: "#10b981", fontWeight: 800, background: "rgba(16,185,129,0.1)", padding: "4px 10px", borderRadius: 8, border: "1px solid rgba(16,185,129,0.2)" }}>
               +10 Points on Solve (Base 10 pts)
@@ -1037,11 +1179,12 @@ export default function QuestionBank({ token }: QuestionBankProps) {
           {/* Left Column: Problem Spec with Full Smooth Scrolling */}
           <div style={{ borderRight: "1px solid var(--border)", overflowY: "auto", padding: "24px 24px 120px 24px", display: "flex", flexDirection: "column", gap: 18 }}>
             <div>
-              <h2 style={{ fontSize: "1.25rem", fontWeight: 900, marginBottom: 12 }}>{activePracticeQ.title}</h2>
+              <h2 data-no-translate={lang !== "en" ? "true" : undefined} style={{ fontSize: "1.25rem", fontWeight: 900, marginBottom: 12 }}>{displayQ.title}</h2>
               <FormattedLeetCodeDescription
-                text={activePracticeQ.text}
-                examples={activePracticeQ.examples}
-                constraints={activePracticeQ.constraints}
+                text={displayQ.text}
+                examples={displayQ.examples}
+                constraints={displayQ.constraints}
+                noTranslateContent={lang !== "en"}
               />
             </div>
           </div>
@@ -1210,17 +1353,17 @@ export default function QuestionBank({ token }: QuestionBankProps) {
           </div>
         )}
 
-        {/* Floating Dora AI Assistant Side Panel / Overlay */}
-        {doraOpen && (
+        {/* Floating Nora AI Assistant Side Panel / Overlay */}
+        {noraOpen && (
           <div style={{
             position: "fixed",
-            left: Math.max(10, Math.min(typeof window !== "undefined" ? window.innerWidth - 440 : 800, doraPos.x - 120)),
-            top: Math.max(10, doraPos.y > 450 ? doraPos.y - 570 : doraPos.y + 10),
-            width: 420,
-            height: 560,
+            left: Math.max(10, Math.min(typeof window !== "undefined" ? window.innerWidth - 450 : 800, noraPos.x - 120)),
+            top: Math.max(10, noraPos.y > 450 ? noraPos.y - 590 : noraPos.y + 10),
+            width: 430,
+            height: 580,
             zIndex: 140,
             background: "var(--bg-card)",
-            border: "1.5px solid #a855f7",
+            border: "1.5px solid #4f46e5",
             borderRadius: 20,
             boxShadow: "0 20px 50px rgba(0,0,0,0.35)",
             display: "flex",
@@ -1228,77 +1371,116 @@ export default function QuestionBank({ token }: QuestionBankProps) {
             overflow: "hidden",
             backdropFilter: "blur(12px)",
           }}>
-            {/* Dora Header with Drag Handle */}
+            {/* Nora Header with Visible Female Avatar & Drag Handle */}
             <div
-              onMouseDown={handleDoraDragStart}
-              onTouchStart={handleDoraDragStart}
+              onMouseDown={handleNoraDragStart}
+              onTouchStart={handleNoraDragStart}
               style={{
-                padding: "12px 16px",
-                background: "linear-gradient(135deg, rgba(168,85,247,0.18), rgba(124,58,237,0.18))",
+                padding: "10px 14px",
+                background: "linear-gradient(135deg, #1e1b4b, #312e81)",
+                color: "#fff",
                 borderBottom: "1px solid var(--border)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
-                cursor: isDraggingDora ? "grabbing" : "grab",
+                cursor: isDraggingNora ? "grabbing" : "grab",
                 userSelect: "none",
               }}
-              title="Click and drag to move Dora anywhere on screen"
+              title="Click and drag to move Nora anywhere on screen"
             >
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <div style={{ color: "#a855f7", display: "flex", alignItems: "center" }}>
-                  <GripVertical size={16} />
-                </div>
-                <div style={{ width: 28, height: 28, borderRadius: 8, background: "#a855f7", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff" }}>
-                  <Brain size={16} />
-                </div>
+                <GripVertical size={15} color="#a5b4fc" />
+                <NoraAvatar status={noraStatus} screenActive={Boolean(noraScreenStream)} size="sm" />
                 <div>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <h4 style={{ fontSize: "0.88rem", fontWeight: 900, margin: 0, color: "var(--text-primary)" }}>Dora AI Assistant</h4>
+                    <h4 style={{ fontSize: "0.86rem", fontWeight: 900, margin: 0, color: "#fff" }}>Nora AI Mentor</h4>
                     <select
-                      value={doraModel}
+                      value={noraModel}
                       onChange={(e) => {
                         const val = e.target.value as any;
-                        setDoraModel(val);
-                        if (val === 'gemini') setShowApiKeyInput(true);
+                        setNoraModel(val);
                       }}
                       onMouseDown={(e) => e.stopPropagation()}
                       style={{
                         padding: "2px 6px",
                         borderRadius: 6,
-                        border: "1px solid rgba(168,85,247,0.4)",
-                        background: "var(--bg-card)",
-                        color: "var(--text-primary)",
-                        fontSize: "0.65rem",
+                        border: "1px solid rgba(165,180,252,0.4)",
+                        background: "rgba(15,23,42,0.7)",
+                        color: "#fff",
+                        fontSize: "0.64rem",
                         fontWeight: 800,
                         outline: "none",
                         cursor: "pointer",
                       }}>
-                      <option value="qwen">⚡ Qwen 2.5 Coder (Free AI)</option>
-                      <option value="deepseek">🧠 DeepSeek R1 (Free AI)</option>
-                      <option value="llama">🔥 Llama 3.3 70B (Free AI)</option>
-                      <option value="gemini">✨ Gemini 2.5 Flash</option>
+                      <option value="gemini">✨ Gemini 3.5 Flash</option>
+                      <option value="qwen">⚡ Qwen 2.5 Coder</option>
+                      <option value="deepseek">🧠 DeepSeek R1</option>
+                      <option value="llama">🔥 Llama 3.3 70B</option>
                     </select>
                   </div>
-                  <span style={{ fontSize: "0.62rem", color: doraPermissionAllowed ? "#10b981" : "#f59e0b", fontWeight: 700 }}>
-                    {doraPermissionAllowed ? "🟢 Live Screen & Code Inspected · Move Anywhere ⠿" : "⚠️ Screen Access Required · Move Anywhere ⠿"}
+                  <span style={{ fontSize: "0.63rem", color: noraScreenStream ? "#38bdf8" : "#a5b4fc", fontWeight: 700 }}>
+                    {noraScreenStream ? "👁️ Seeing Your Screen · Move Anywhere" : "Live Code & Screen Mentor · Move Anywhere"}
                   </span>
                 </div>
               </div>
-              <button onClick={() => setDoraOpen(false)} style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--text-muted)", display: "flex" }}>
-                <X size={16} />
-              </button>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={toggleNoraScreenShare}
+                  title={noraScreenStream ? "Stop Screen Share" : "Share Screen with Nora"}
+                  style={{ background: noraScreenStream ? "#0284c7" : "rgba(255,255,255,0.16)", border: "none", borderRadius: 7, padding: 6, cursor: "pointer", color: "#fff", display: "flex" }}>
+                  {noraScreenStream ? <MonitorOff size={14} /> : <Monitor size={14} />}
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    setNoraMuted(m => {
+                      if (!m && typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+                      return !m;
+                    });
+                  }}
+                  title={noraMuted ? "Unmute Nora Voice" : "Mute Nora Voice"}
+                  style={{ background: "rgba(255,255,255,0.16)", border: "none", borderRadius: 7, padding: 6, cursor: "pointer", color: "#fff", display: "flex" }}>
+                  {noraMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => setNoraOpen(false)}
+                  style={{ background: "rgba(255,255,255,0.16)", border: "none", borderRadius: 7, padding: 6, cursor: "pointer", color: "#fff", display: "flex" }}>
+                  <X size={14} />
+                </button>
+              </div>
             </div>
 
-            {/* Optional Gemini API Key Drawer */}
-            {(showApiKeyInput || doraModel === 'gemini') && (
-              <div style={{ padding: "8px 12px", background: "rgba(168,85,247,0.08)", borderBottom: "1px solid rgba(168,85,247,0.2)", display: "flex", gap: 6, alignItems: "center" }}>
+            {noraScreenStream && (
+              <div style={{ padding: "6px 12px", background: "rgba(14,165,233,0.1)", borderBottom: "1px solid rgba(14,165,233,0.25)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <video ref={noraScreenVideoRef} autoPlay playsInline muted style={{ width: 52, height: 32, objectFit: "cover", borderRadius: 5, background: "#000" }} />
+                  <span style={{ fontSize: "0.68rem", fontWeight: 700, color: "#0284c7" }}>Nora can see your shared screen</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSendNoraMessage("Inspect what is visible on my screen and code right now and help me.")}
+                  style={{ padding: "4px 8px", borderRadius: 6, border: "none", background: "#0284c7", color: "#fff", fontSize: "0.65rem", fontWeight: 800, cursor: "pointer" }}>
+                  Analyze Screen
+                </button>
+              </div>
+            )}
+
+            {/* Optional Custom Gemini API Key Override */}
+            {showApiKeyInput && (
+              <div style={{ padding: "8px 12px", background: "rgba(79,70,229,0.08)", borderBottom: "1px solid rgba(79,70,229,0.2)", display: "flex", gap: 6, alignItems: "center" }}>
                 <input
                   type="password"
-                  placeholder="Paste optional Gemini API Key (or leave blank to use Free AI)..."
+                  placeholder="Optional custom Gemini Key override..."
                   value={userApiKey}
                   onChange={(e) => {
                     setUserApiKey(e.target.value);
-                    try { localStorage.setItem('dora_user_api_key', e.target.value); } catch {}
+                    try { localStorage.setItem('nora_user_api_key', e.target.value); } catch {}
                   }}
                   style={{ flex: 1, padding: "4px 8px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg-card)", color: "var(--text-primary)", fontSize: "0.68rem" }}
                 />
@@ -1310,28 +1492,14 @@ export default function QuestionBank({ token }: QuestionBankProps) {
               </div>
             )}
 
-            {/* Permission Banner if not yet allowed */}
-            {!doraPermissionAllowed ? (
-              <div style={{ padding: 16, background: "rgba(245,158,11,0.08)", borderBottom: "1px solid rgba(245,158,11,0.2)", display: "flex", flexDirection: "column", gap: 10 }}>
-                <p style={{ fontSize: "0.75rem", color: "var(--text-primary)", margin: 0, lineHeight: 1.5 }}>
-                  🔒 <strong>Screen &amp; Code Access Request:</strong> Allow Dora AI to inspect your current Monaco code editor and problem screen to verify line-by-line?
-                </p>
-                <button
-                  onClick={() => setDoraPermissionAllowed(true)}
-                  style={{ padding: "8px 14px", borderRadius: 10, border: "none", background: "linear-gradient(135deg, #10b981, #059669)", color: "#fff", fontWeight: 800, fontSize: "0.75rem", cursor: "pointer", boxShadow: "0 4px 12px rgba(16,185,129,0.2)" }}>
-                  ✅ Allow Screen &amp; Code Access
-                </button>
-              </div>
-            ) : (
-              <div style={{ padding: "6px 12px", background: "var(--bg-secondary)", borderBottom: "1px solid var(--border)", fontSize: "0.68rem", color: "var(--text-muted)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span>📷 Inspected: {practiceLang.toUpperCase()} ({practiceCode.split('\n').length} lines)</span>
-                <span style={{ color: "#10b981", fontWeight: 700 }}>Line Verification On</span>
-              </div>
-            )}
+            <div style={{ padding: "6px 12px", background: "var(--bg-secondary)", borderBottom: "1px solid var(--border)", fontSize: "0.68rem", color: "var(--text-muted)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span>📷 Editor: {practiceLang.toUpperCase()} ({practiceCode.split('\n').length} lines)</span>
+              <span style={{ color: "#10b981", fontWeight: 700 }}>Nora AI Active</span>
+            </div>
 
             {/* Messages Box */}
             <div style={{ flex: 1, padding: 14, overflowY: "auto", display: "flex", flexDirection: "column", gap: 10 }}>
-              {doraMessages.map((m, idx) => (
+              {noraMessages.map((m, idx) => (
                 <div key={idx} style={{
                   alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
                   maxWidth: '88%',
@@ -1345,17 +1513,17 @@ export default function QuestionBank({ token }: QuestionBankProps) {
                   whiteSpace: 'pre-wrap',
                   boxShadow: '0 2px 6px rgba(0,0,0,0.02)'
                 }}>
-                  {m.role === 'dora' && (
-                    <div style={{ fontSize: '0.65rem', fontWeight: 800, color: '#a855f7', marginBottom: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <Brain size={12} /> Dora AI Socratic Mentor
+                  {m.role === 'nora' && (
+                    <div style={{ fontSize: '0.65rem', fontWeight: 800, color: '#4f46e5', marginBottom: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <Sparkles size={12} /> Nora AI Mentor
                     </div>
                   )}
                   {m.text}
                 </div>
               ))}
-              {doraLoading && (
+              {noraLoading && (
                 <div style={{ alignSelf: 'flex-start', background: 'var(--bg-secondary)', padding: '8px 12px', borderRadius: 12, fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Loader size={12} style={{ animation: 'spin 1s linear infinite' }} /> Dora is analyzing your screen &amp; code…
+                  <Loader size={12} style={{ animation: 'spin 1s linear infinite' }} /> Nora is analyzing your screen &amp; code…
                 </div>
               )}
             </div>
@@ -1363,67 +1531,74 @@ export default function QuestionBank({ token }: QuestionBankProps) {
             {/* Quick Prompt Chips */}
             <div style={{ padding: "6px 12px", display: "flex", gap: 6, overflowX: "auto", borderTop: "1px solid var(--border)", background: "var(--bg-secondary)" }}>
               <button
-                onClick={() => handleSendDoraMessage("line 9")}
-                style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid rgba(168,85,247,0.3)", background: "rgba(168,85,247,0.1)", color: "#a855f7", fontSize: "0.68rem", fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}>
+                onClick={() => handleSendNoraMessage("line 9")}
+                style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid rgba(79,70,229,0.3)", background: "rgba(79,70,229,0.1)", color: "#4f46e5", fontSize: "0.68rem", fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}>
                 🎯 Check Line 9
               </button>
               <button
-                onClick={() => handleSendDoraMessage("now see")}
+                onClick={() => handleSendNoraMessage("now see")}
                 style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg-card)", color: "var(--text-primary)", fontSize: "0.68rem", fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>
                 🔍 Inspect Code
               </button>
               <button
-                onClick={() => handleSendDoraMessage("Help me build intuition for this problem step-by-step without spilling the solution")}
+                onClick={() => handleSendNoraMessage("Help me build intuition for this problem step-by-step without spilling the solution")}
                 style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg-card)", color: "var(--text-primary)", fontSize: "0.68rem", fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>
                 🧠 Build Intuition
               </button>
               <button
-                onClick={() => handleSendDoraMessage("What line should I modify next to get closer to the solution?")}
+                onClick={() => handleSendNoraMessage("What line should I modify next to get closer to the solution?")}
                 style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg-card)", color: "var(--text-primary)", fontSize: "0.68rem", fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>
                 ⚡ Next Code Step
               </button>
             </div>
 
-            {/* Input Box */}
+            {/* Input Box with Mic */}
             <div style={{ padding: 10, borderTop: "1px solid var(--border)", background: "var(--bg-card)", display: "flex", gap: 6 }}>
+              <button
+                type="button"
+                onClick={toggleNoraVoice}
+                title="Speak to Nora"
+                style={{ padding: "0 10px", borderRadius: 10, border: "1px solid var(--border)", background: noraStatus === 'LISTENING' ? '#ef4444' : 'var(--bg-secondary)', color: noraStatus === 'LISTENING' ? '#fff' : 'var(--text-muted)', cursor: "pointer" }}>
+                {noraStatus === 'LISTENING' ? <MicOff size={15} /> : <Mic size={15} />}
+              </button>
               <input
                 type="text"
-                placeholder={doraPermissionAllowed ? "Ask Dora about your screen code (e.g. 'line 9', 'now see')…" : "Allow screen access above to chat with Dora…"}
-                value={doraInput}
-                onChange={(e) => setDoraInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleSendDoraMessage()}
-                disabled={!doraPermissionAllowed || doraLoading}
+                placeholder="Ask Nora about your screen or code (e.g. 'line 9')…"
+                value={noraInput}
+                onChange={(e) => setNoraInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleSendNoraMessage()}
+                disabled={noraLoading}
                 style={{ flex: 1, padding: "8px 12px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg-primary)", color: "var(--text-primary)", fontSize: "0.78rem", outline: "none" }}
               />
               <button
-                onClick={() => handleSendDoraMessage()}
-                disabled={!doraPermissionAllowed || doraLoading || !doraInput.trim()}
-                style={{ padding: "8px 14px", borderRadius: 10, border: "none", background: "#a855f7", color: "#fff", fontWeight: 800, fontSize: "0.75rem", cursor: "pointer", opacity: (!doraPermissionAllowed || doraLoading || !doraInput.trim()) ? 0.5 : 1 }}>
+                onClick={() => handleSendNoraMessage()}
+                disabled={!noraPermissionAllowed || noraLoading || !noraInput.trim()}
+                style={{ padding: "8px 14px", borderRadius: 10, border: "none", background: "#4f46e5", color: "#fff", fontWeight: 800, fontSize: "0.75rem", cursor: "pointer", opacity: (noraLoading || !noraInput.trim()) ? 0.5 : 1 }}>
                 Send
               </button>
             </div>
           </div>
         )}
 
-        {/* ── Dora Movable Floating Mascot / Pill (Placed at Top by default) ── */}
+        {/* ── Nora Movable Floating Female Avatar Pill ── */}
         <div style={{
           position: "fixed",
-          left: doraPos.x,
-          top: doraPos.y,
+          left: noraPos.x,
+          top: noraPos.y,
           zIndex: 130,
           display: "flex",
           alignItems: "center",
           gap: 6,
           userSelect: "none",
         }}>
-          {!doraOpen && (
+          {!noraOpen && (
             <div
               style={{
                 background: "var(--bg-card)",
-                border: "2px solid #a855f7",
+                border: "2px solid #4f46e5",
                 borderRadius: 999,
-                padding: "6px 12px 6px 8px",
-                boxShadow: "0 8px 24px rgba(168,85,247,0.35)",
+                padding: "5px 12px 5px 8px",
+                boxShadow: "0 8px 24px rgba(79,70,229,0.35)",
                 display: "flex",
                 alignItems: "center",
                 gap: 8,
@@ -1433,44 +1608,46 @@ export default function QuestionBank({ token }: QuestionBankProps) {
             >
               {/* Drag Handle */}
               <div
-                onMouseDown={handleDoraDragStart}
-                onTouchStart={handleDoraDragStart}
+                onMouseDown={handleNoraDragStart}
+                onTouchStart={handleNoraDragStart}
                 style={{
-                  cursor: isDraggingDora ? "grabbing" : "grab",
+                  cursor: isDraggingNora ? "grabbing" : "grab",
                   display: "flex",
                   alignItems: "center",
-                  color: "#a855f7",
+                  color: "#4f46e5",
                   padding: "2px 4px 2px 2px",
                   borderRadius: 6,
                 }}
-                title="Drag Dora anywhere on screen"
+                title="Drag Nora anywhere on screen"
               >
                 <GripVertical size={16} />
               </div>
 
-              {/* Clickable pill to open chat */}
+              {/* Clickable pill with mini Nora icon */}
               <div
-                onClick={() => setDoraOpen(true)}
+                onClick={() => setNoraOpen(true)}
                 style={{ display: "flex", alignItems: "center", gap: 8 }}
               >
-                <div style={{ fontSize: "1.2rem", lineHeight: 1 }}>🤖</div>
+                <div style={{ width: 28, height: 28, borderRadius: "50%", background: "linear-gradient(135deg,#312e81,#4f46e5)", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", border: "1.5px solid #38bdf8" }}>
+                  <Sparkles size={14} />
+                </div>
                 <div style={{ display: "flex", flexDirection: "column" }}>
-                  <span style={{ fontSize: "0.72rem", fontWeight: 900, color: "#a855f7", display: "flex", alignItems: "center", gap: 4 }}>
-                    Dora AI Mentor <span style={{ width: 6, height: 6, borderRadius: 99, background: "#10b981", display: "inline-block" }} />
+                  <span style={{ fontSize: "0.72rem", fontWeight: 900, color: "#4f46e5", display: "flex", alignItems: "center", gap: 4 }}>
+                    Nora AI Mentor <span style={{ width: 6, height: 6, borderRadius: 99, background: "#10b981", display: "inline-block" }} />
                   </span>
                   <span style={{ fontSize: "0.62rem", color: "var(--text-muted)", fontWeight: 700 }}>
-                    Move anywhere · Inspect code
+                    Move anywhere · Voice &amp; Screen
                   </span>
                 </div>
               </div>
 
               <button
-                onClick={() => setDoraOpen(true)}
+                onClick={() => setNoraOpen(true)}
                 style={{
-                  padding: "4px 8px",
+                  padding: "4px 9px",
                   borderRadius: 999,
                   border: "none",
-                  background: "linear-gradient(135deg, #a855f7, #6366f1)",
+                  background: "linear-gradient(135deg, #4f46e5, #2563eb)",
                   color: "#fff",
                   fontSize: "0.65rem",
                   fontWeight: 800,
@@ -1480,7 +1657,7 @@ export default function QuestionBank({ token }: QuestionBankProps) {
                   gap: 3,
                 }}
               >
-                Ask 💬
+                Ask ✨
               </button>
             </div>
           )}
@@ -1894,6 +2071,12 @@ export default function QuestionBank({ token }: QuestionBankProps) {
               <Loader size={28} style={{ animation: "spin 1s linear infinite" }} />
               <p style={{ fontSize: "0.82rem", fontWeight: 700, marginTop: 10 }}>Loading problem catalog…</p>
             </div>
+          ) : lcError ? (
+            <div style={{ padding: "48px 16px", textAlign: "center", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 16, background: "var(--bg-card)" }}>
+              <AlertCircle size={36} style={{ margin: "0 auto 8px", color: "#ef4444" }} />
+              <h3 style={{ fontSize: "0.9rem", fontWeight: 700, color: "#ef4444" }}>{lcError}</h3>
+              <p style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>Please refresh or sign in again if your session expired.</p>
+            </div>
           ) : filtered.length === 0 ? (
             <div style={{ padding: "48px 0", textAlign: "center", border: "1px solid var(--border)", borderRadius: 16, background: "var(--bg-card)" }}>
               <BookOpen size={36} style={{ margin: "0 auto 8px", opacity: 0.3 }} />
@@ -2014,8 +2197,8 @@ export default function QuestionBank({ token }: QuestionBankProps) {
 
       <style>{`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        @keyframes doraFloat { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-7px); } }
-        @keyframes doraPopIn { from { opacity: 0; transform: scale(0.8) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+        @keyframes noraFloat { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-7px); } }
+        @keyframes noraPopIn { from { opacity: 0; transform: scale(0.8) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
       `}</style>
     </div>
   );

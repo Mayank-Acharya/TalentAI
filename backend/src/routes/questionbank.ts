@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import { prisma } from '../services/db';
 import { authenticateToken, requireRole, AuthRequest } from '../middleware/auth';
-import { evaluateAnswer, generateProblemHints, askDoraAI } from '../services/ai';
+import { evaluateAnswer, generateProblemHints, askNoraMentorAI } from '../services/ai';
 
 const router = Router();
 
@@ -71,6 +71,7 @@ router.post('/evaluate', authenticateToken, async (req: AuthRequest, res: Respon
     optimalSpace,
     optimalApproach,
     titleSlug,
+    uiLanguage,
   } = req.body;
   const userId = req.user?.id;
 
@@ -112,6 +113,7 @@ router.post('/evaluate', authenticateToken, async (req: AuthRequest, res: Respon
       optimalApproach,
       examples: Array.isArray(parsedExamples) ? parsedExamples : undefined,
       constraints: Array.isArray(parsedConstraints) ? parsedConstraints : undefined,
+      uiLanguage: uiLanguage ? String(uiLanguage) : undefined,
     });
 
     const isPassing = result.score >= 70;
@@ -213,7 +215,7 @@ router.post('/evaluate', authenticateToken, async (req: AuthRequest, res: Respon
 
 // 3b. AI Hint Assistant Generation — returns genuine problem-aware hints
 router.post('/hints', authenticateToken, async (req: AuthRequest, res: Response) => {
-  const { title, text, category, difficulty, language, optimalTime, optimalSpace, optimalApproach, guide, codeSnippet } = req.body;
+  const { title, text, category, difficulty, language, optimalTime, optimalSpace, optimalApproach, guide, codeSnippet, uiLanguage } = req.body;
 
   if (!title || !title.trim()) {
     return res.status(400).json({ error: 'Problem title is required for generating hints' });
@@ -231,6 +233,7 @@ router.post('/hints', authenticateToken, async (req: AuthRequest, res: Response)
       optimalApproach,
       guide,
       codeSnippet,
+      uiLanguage: uiLanguage ? String(uiLanguage) : undefined,
     });
 
     return res.json({ hints });
@@ -240,32 +243,37 @@ router.post('/hints', authenticateToken, async (req: AuthRequest, res: Response)
   }
 });
 
-// 3c. Dora AI Floating Assistant — Screen & Code Socratic Guidance
-router.post('/dora-assistant', authenticateToken, async (req: AuthRequest, res: Response) => {
-  const { problemTitle, problemText, candidateCode, language, userMessage, chatHistory, modelProvider, userApiKey } = req.body;
+// 3c. Nora AI Floating Assistant — Screen & Code Socratic Guidance
+const handleNoraAssistant = async (req: AuthRequest, res: Response) => {
+  const { problemTitle, problemText, candidateCode, language, userMessage, chatHistory, modelProvider, userApiKey, screenImageBase64, uiLanguage } = req.body;
 
   if (!problemTitle || !problemTitle.trim()) {
-    return res.status(400).json({ error: 'Problem title is required for Dora AI Assistant' });
+    return res.status(400).json({ error: 'Problem title is required for Nora AI Assistant' });
   }
 
   try {
-    const reply = await askDoraAI({
+    const reply = await askNoraMentorAI({
       problemTitle,
       problemText,
       candidateCode,
       language,
       userMessage: userMessage || 'Help me build intuition for this problem!',
       chatHistory,
-      modelProvider: modelProvider || 'qwen',
+      modelProvider: modelProvider || 'gemini',
       userApiKey,
+      screenImageBase64,
+      uiLanguage: uiLanguage ? String(uiLanguage) : undefined,
     });
 
     return res.json({ reply });
   } catch (error: any) {
-    console.error('Dora AI Assistant error:', error);
-    return res.status(500).json({ error: 'Dora AI Assistant failed to process request' });
+    console.error('Nora AI Assistant error:', error);
+    return res.status(500).json({ error: 'Nora AI Assistant failed to process request' });
   }
-});
+};
+
+router.post('/nora-assistant', authenticateToken, handleNoraAssistant);
+router.post('/dora-assistant', authenticateToken, handleNoraAssistant);
 
 // 4. Update question
 router.put('/:id', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER']), async (req: AuthRequest, res: Response) => {

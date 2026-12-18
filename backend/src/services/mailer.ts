@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import { getLanguageConfig, getLocalizedEmailCopy } from './i18n';
 
 export interface SendInviteParams {
   to: string;
@@ -8,6 +9,7 @@ export interface SendInviteParams {
   subject: string;
   messageText: string;
   inviteUrl: string;
+  language?: string;
 }
 
 export interface MailResult {
@@ -18,7 +20,12 @@ export interface MailResult {
 }
 
 export async function sendInterviewInviteEmail(params: SendInviteParams): Promise<MailResult> {
-  const { to, candidateName, orgName, interviewTitle, subject, messageText, inviteUrl } = params;
+  const { to, candidateName, orgName, interviewTitle, subject, messageText, inviteUrl, language = 'en' } = params;
+  const langCfg = getLanguageConfig(language);
+  const copy = getLocalizedEmailCopy(langCfg.code, { candidateName, orgName, interviewTitle });
+  const dirAttr = langCfg.rtl ? 'dir="rtl"' : 'dir="ltr"';
+  const finalSubject = subject || copy.defaultSubject;
+  const finalMessage = messageText || copy.defaultBody;
 
   const smtpHost = process.env.SMTP_HOST || (process.env.SMTP_USER?.includes('@gmail.com') ? 'smtp.gmail.com' : undefined);
   const smtpPort = Number(process.env.SMTP_PORT) || 465;
@@ -27,31 +34,31 @@ export async function sendInterviewInviteEmail(params: SendInviteParams): Promis
   const smtpFrom = process.env.SMTP_FROM || `"${orgName}" <${smtpUser || 'no-reply@talentai.com'}>`;
 
   const htmlContent = `
-    <div style="font-family: 'Inter', system-ui, -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff; color: #0f172a;">
+    <div ${dirAttr} style="font-family: 'Inter', system-ui, -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff; color: #0f172a;">
       <div style="text-align: center; margin-bottom: 24px; border-bottom: 1px solid #f1f5f9; padding-bottom: 16px;">
         <h2 style="color: #2563eb; margin: 0; font-size: 22px; font-weight: 800;">${orgName}</h2>
-        <p style="color: #64748b; font-size: 13px; margin-top: 4px; font-weight: 600;">TalentAI Assessment Dispatch System</p>
+        <p style="color: #64748b; font-size: 13px; margin-top: 4px; font-weight: 600;">TalentAI • Nora AI Assessment System (${langCfg.nativeName})</p>
       </div>
       
       <div style="background-color: #f8fafc; padding: 24px; border-radius: 14px; border: 1px solid #e2e8f0; margin-bottom: 24px;">
-        <h3 style="color: #0f172a; margin-top: 0; font-size: 18px; font-weight: 800;">Hello ${candidateName},</h3>
+        <h3 style="color: #0f172a; margin-top: 0; font-size: 18px; font-weight: 800;">${copy.greeting}</h3>
         <p style="color: #334155; font-size: 14px; line-height: 1.6; margin-bottom: 20px; white-space: pre-line;">
-          ${messageText}
+          ${finalMessage}
         </p>
         <div style="background-color: #ffffff; border: 1px solid #cbd5e1; padding: 14px 18px; border-radius: 10px; margin-bottom: 24px;">
-          <p style="margin: 0; font-size: 11px; color: #64748b; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em;">Interview Assessment</p>
+          <p style="margin: 0; font-size: 11px; color: #64748b; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em;">${copy.assessmentLabel}</p>
           <p style="margin: 4px 0 0; font-size: 16px; color: #0f172a; font-weight: 800;">${interviewTitle}</p>
         </div>
         
         <div style="text-align: center; margin: 28px 0;">
           <a href="${inviteUrl}" target="_blank" style="background: linear-gradient(135deg,#2563eb,#1d4ed8); color: #ffffff; padding: 14px 28px; border-radius: 10px; font-weight: 800; font-size: 15px; text-decoration: none; display: inline-block; box-shadow: 0 4px 12px rgba(37,99,235,0.3);">
-            🚀 Start Technical Assessment Session →
+            ${copy.ctaLabel}
           </a>
         </div>
       </div>
       
       <p style="color: #94a3b8; font-size: 12px; text-align: center; margin: 0; word-break: break-all;">
-        Or click/copy this direct link: <br/>
+        ${copy.fallbackLinkLabel} <br/>
         <a href="${inviteUrl}" target="_blank" style="color: #2563eb; font-weight: 600;">${inviteUrl}</a>
       </p>
     </div>
@@ -76,8 +83,8 @@ export async function sendInterviewInviteEmail(params: SendInviteParams): Promis
       const info = await transporter.sendMail({
         from: smtpFrom,
         to,
-        subject,
-        text: `${messageText}\n\nStart Assessment: ${inviteUrl}`,
+        subject: finalSubject,
+        text: `${finalMessage}\n\n${copy.ctaLabel}: ${inviteUrl}`,
         html: htmlContent,
       });
 
@@ -109,19 +116,18 @@ export interface SendDecisionParams {
   jobTitle?: string;
   subject?: string;
   messageText?: string;
+  language?: string;
 }
 
 export async function sendDecisionEmail(params: SendDecisionParams): Promise<MailResult> {
-  const { to, candidateName, orgName, decision, jobTitle = 'Software Engineer', subject: customSubject, messageText: customMessage } = params;
+  const { to, candidateName, orgName, decision, jobTitle = 'Software Engineer', subject: customSubject, messageText: customMessage, language = 'en' } = params;
+  const langCfg = getLanguageConfig(language);
+  const copy = getLocalizedEmailCopy(langCfg.code, { candidateName, orgName, jobTitle });
+  const dirAttr = langCfg.rtl ? 'dir="rtl"' : 'dir="ltr"';
 
   const isSelection = decision === 'SELECTED';
-  const defaultSubject = isSelection
-    ? `🎉 Offer of Selection / Next Steps: ${jobTitle} at ${orgName}`
-    : `Update regarding your application for ${jobTitle} at ${orgName}`;
-
-  const defaultMessage = isSelection
-    ? `Congratulations ${candidateName}!\n\nWe are pleased to inform you that following your technical assessment evaluation, you have been SELECTED for the ${jobTitle} position at ${orgName}. Our recruitment team will follow up with formal onboarding details shortly.`
-    : `Dear ${candidateName},\n\nThank you for taking the time to complete the technical assessment for the ${jobTitle} position at ${orgName}.\n\nAfter careful review of your evaluation results, we regret to inform you that we will not be moving forward with your application for this role. We appreciate your interest and wish you the best in your career endeavors.`;
+  const defaultSubject = isSelection ? copy.defaultSelectionSubject : copy.defaultRejectionSubject;
+  const defaultMessage = isSelection ? copy.defaultSelectionBody : copy.defaultRejectionBody;
 
   const subject = customSubject || defaultSubject;
   const messageText = customMessage || defaultMessage;
@@ -133,17 +139,17 @@ export async function sendDecisionEmail(params: SendDecisionParams): Promise<Mai
   const smtpFrom = process.env.SMTP_FROM || `"${orgName}" <${smtpUser || 'no-reply@talentai.com'}>`;
 
   const themeColor = isSelection ? '#16a34a' : '#dc2626';
-  const headerBadge = isSelection ? 'SELECTION NOTICE' : 'APPLICATION UPDATE';
+  const headerBadge = isSelection ? copy.selectionBadge : copy.rejectionBadge;
 
   const htmlContent = `
-    <div style="font-family: 'Inter', system-ui, -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff; color: #0f172a;">
+    <div ${dirAttr} style="font-family: 'Inter', system-ui, -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff; color: #0f172a;">
       <div style="text-align: center; margin-bottom: 24px; border-bottom: 1px solid #f1f5f9; padding-bottom: 16px;">
         <h2 style="color: ${themeColor}; margin: 0; font-size: 22px; font-weight: 800;">${orgName}</h2>
         <p style="color: #64748b; font-size: 12px; margin-top: 4px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;">${headerBadge}</p>
       </div>
       
       <div style="background-color: #f8fafc; padding: 24px; border-radius: 14px; border: 1px solid #e2e8f0; margin-bottom: 24px;">
-        <h3 style="color: #0f172a; margin-top: 0; font-size: 18px; font-weight: 800;">Hello ${candidateName},</h3>
+        <h3 style="color: #0f172a; margin-top: 0; font-size: 18px; font-weight: 800;">${copy.greeting}</h3>
         <p style="color: #334155; font-size: 14px; line-height: 1.6; margin-bottom: 20px; white-space: pre-line;">
           ${messageText}
         </p>

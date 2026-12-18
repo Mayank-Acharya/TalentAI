@@ -67,7 +67,17 @@ router.get('/', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', 'I
 
 // 2. Create interview with questions
 router.post('/', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', 'STUDENT']), async (req: AuthRequest, res: Response) => {
-  const { title, description, durationMinutes, isTemplate, questions } = req.body;
+  const {
+    title,
+    description,
+    durationMinutes,
+    isTemplate,
+    questions,
+    enableNoraAI,
+    noraVoiceStyle,
+    interviewLanguage,
+    allowCandidateLangChoice,
+  } = req.body;
 
   if (!title || !title.trim()) {
     return res.status(400).json({ error: 'Interview title is required' });
@@ -87,6 +97,10 @@ router.post('/', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', '
           description: description ? description.trim() : null,
           durationMinutes: Number(durationMinutes) || 30,
           isTemplate: isTemplate !== undefined ? Boolean(isTemplate) : true,
+          enableNoraAI: enableNoraAI !== undefined ? Boolean(enableNoraAI) : true,
+          noraVoiceStyle: noraVoiceStyle || 'professional',
+          interviewLanguage: interviewLanguage || 'en',
+          allowCandidateLangChoice: allowCandidateLangChoice !== undefined ? Boolean(allowCandidateLangChoice) : true,
           companyId,
         },
       });
@@ -150,7 +164,17 @@ router.get('/:id', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER',
 // 4. Update interview and recreate its questions
 router.put('/:id', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', 'STUDENT']), async (req: AuthRequest, res: Response) => {
   const { id } = req.params;
-  const { title, description, durationMinutes, isTemplate, questions } = req.body;
+  const {
+    title,
+    description,
+    durationMinutes,
+    isTemplate,
+    questions,
+    enableNoraAI,
+    noraVoiceStyle,
+    interviewLanguage,
+    allowCandidateLangChoice,
+  } = req.body;
 
   if (!title || !title.trim()) {
     return res.status(400).json({ error: 'Interview title is required' });
@@ -177,6 +201,10 @@ router.put('/:id', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER',
           description: description ? description.trim() : null,
           durationMinutes: durationMinutes ? Number(durationMinutes) : undefined,
           isTemplate: isTemplate !== undefined ? Boolean(isTemplate) : undefined,
+          enableNoraAI: enableNoraAI !== undefined ? Boolean(enableNoraAI) : undefined,
+          noraVoiceStyle: noraVoiceStyle || undefined,
+          interviewLanguage: interviewLanguage || undefined,
+          allowCandidateLangChoice: allowCandidateLangChoice !== undefined ? Boolean(allowCandidateLangChoice) : undefined,
         },
       });
 
@@ -232,7 +260,7 @@ router.delete('/:id', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITE
 // 6. Send Candidate Interview Invitation via Mail, Phone/SMS, or WhatsApp & Create Session Link
 router.post('/:id/send-invite', authenticateToken, requireRole(['COMPANY_ADMIN', 'RECRUITER', 'INTERVIEWER', 'STUDENT']), async (req: AuthRequest, res: Response) => {
   const { id } = req.params;
-  const { candidateName, candidateEmail, candidatePhone, subject, message, expiresDays, dispatchMethod } = req.body;
+  const { candidateName, candidateEmail, candidatePhone, subject, message, expiresDays, dispatchMethod, language } = req.body;
 
   if (!candidateName || !candidateName.trim()) {
     return res.status(400).json({ error: 'Candidate name is required' });
@@ -306,12 +334,14 @@ router.post('/:id/send-invite', authenticateToken, requireRole(['COMPANY_ADMIN',
     const days = expiresDays ? Number(expiresDays) : 7;
     const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 
+    const targetLanguage = language || interview.interviewLanguage || company?.defaultLanguage || 'en';
     const session = await prisma.interviewSession.create({
       data: {
         token,
         candidateId: candidate.id,
         interviewId: interview.id,
         status: 'PENDING',
+        candidateLanguage: targetLanguage,
         expiresAt,
       },
     });
@@ -343,8 +373,14 @@ router.post('/:id/send-invite', authenticateToken, requireRole(['COMPANY_ADMIN',
       };
     }
 
-    const emailSubject = subject || `🎉 Invitation to Technical Assessment: ${interview.title} at ${orgName}`;
-    const emailMessage = message || `Hello ${cleanName}! 🎉\n\nWe are thrilled to invite you to take the technical assessment for ${interview.title} at ${orgName}!\n\nWe are excited to evaluate your problem-solving abilities and software engineering skills. Please click the button below whenever you are ready to begin your session.\n\nBest of luck, and we can't wait to review your submission!`;
+    const { getLocalizedEmailCopy } = require('../services/i18n');
+    const localCopy = getLocalizedEmailCopy(targetLanguage, {
+      candidateName: cleanName,
+      orgName,
+      interviewTitle: interview.title,
+    });
+    const emailSubject = subject || localCopy.defaultSubject;
+    const emailMessage = message || localCopy.defaultBody;
 
     // ⚡ Non-blocking background dispatch: do NOT make recruiter wait 15-30s!
     if (cleanEmail) {
@@ -356,6 +392,7 @@ router.post('/:id/send-invite', authenticateToken, requireRole(['COMPANY_ADMIN',
         subject: emailSubject,
         messageText: emailMessage,
         inviteUrl: fullInviteUrl,
+        language: targetLanguage,
       }).catch((err: any) => console.error('Background email dispatch notice:', err));
     }
 

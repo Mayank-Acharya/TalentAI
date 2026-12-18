@@ -8,6 +8,19 @@ import { sendWelcomeEmail } from '../services/mailer';
 
 const router = Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'mock-jwt-secret-for-local-development-987654';
+const PAID_PLANS = ['STUDENT', 'STUDENT_PRO', 'ORGANISATION', 'GLOBAL_GROWTH', 'GROWTH', 'ENTERPRISE', 'PRO'];
+
+async function resolveUserSubscription(user: { id: string; email: string; role: string; companyId: string | null }) {
+  if (user.email === 'mayank074518@gmail.com' || user.email === 'admin@talentai.com' || user.role === 'SUPER_ADMIN') {
+    return { isPaid: true, activePlan: 'ENTERPRISE' };
+  }
+  const now = new Date();
+  const whereClause: any = user.role === 'STUDENT'
+    ? { userId: user.id, status: 'ACTIVE', plan: { in: PAID_PLANS }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }
+    : { companyId: user.companyId || '', status: 'ACTIVE', plan: { in: PAID_PLANS }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] };
+  const sub = await prisma.subscription.findFirst({ where: whereClause, orderBy: { createdAt: 'desc' } });
+  return { isPaid: Boolean(sub), activePlan: sub?.plan || 'TRIAL' };
+}
 
 // 1. Company Onboarding & Admin Registration
 router.post('/register', async (req: AuthRequest, res: Response) => {
@@ -46,12 +59,14 @@ router.post('/register', async (req: AuthRequest, res: Response) => {
         },
       });
 
-      // Initialize default subscription
+      // Initialize free 2-hour trial subscription (not active paid until payment)
       await tx.subscription.create({
         data: {
           companyId: company.id,
-          plan: 'ORGANISATION',
+          userId: user.id,
+          plan: 'TRIAL',
           status: 'ACTIVE',
+          expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000),
         },
       });
 
@@ -75,7 +90,7 @@ router.post('/register', async (req: AuthRequest, res: Response) => {
         companyId: result.user.companyId,
       },
       JWT_SECRET,
-      { expiresIn: '24h' }
+      { expiresIn: '7d' }
     );
 
     return res.status(201).json({
@@ -85,8 +100,10 @@ router.post('/register', async (req: AuthRequest, res: Response) => {
         name: result.user.name,
         email: result.user.email,
         role: result.user.role,
-        companyId: result.user.companyId,
+        companyId: result.company.id,
         createdAt: result.user.createdAt,
+        isPaid: false,
+        activePlan: 'TRIAL',
       },
       company: result.company,
     });
@@ -153,7 +170,7 @@ router.post('/register-student', async (req: AuthRequest, res: Response) => {
         companyId: user.companyId,
       },
       JWT_SECRET,
-      { expiresIn: '24h' }
+      { expiresIn: '7d' }
     );
 
     return res.status(201).json({
@@ -203,14 +220,6 @@ router.post('/social-login', async (req: AuthRequest, res: Response) => {
           data: { name: targetCompanyName },
         });
         targetCompanyId = newCompany.id;
-
-        await prisma.subscription.create({
-          data: {
-            companyId: newCompany.id,
-            plan: 'ORGANISATION',
-            status: 'ACTIVE',
-          },
-        });
       } else {
         let studentCompany = await prisma.company.findFirst({
           where: { name: 'Student Workspace' },
@@ -255,9 +264,10 @@ router.post('/social-login', async (req: AuthRequest, res: Response) => {
         companyId: user.companyId,
       },
       JWT_SECRET,
-      { expiresIn: '24h' }
+      { expiresIn: '7d' }
     );
 
+    const subStatus = await resolveUserSubscription(user);
     return res.json({
       token,
       user: {
@@ -268,8 +278,10 @@ router.post('/social-login', async (req: AuthRequest, res: Response) => {
         companyId: user.companyId,
         createdAt: user.createdAt,
         isMaster: user.email === 'mayank074518@gmail.com' || user.role === 'SUPER_ADMIN',
+        isPaid: subStatus.isPaid,
+        activePlan: subStatus.activePlan,
       },
-      company: user.company,
+      company: user.company ? { ...user.company, plan: subStatus.activePlan } : null,
       isNewUser,
       provider,
     });
@@ -440,9 +452,10 @@ router.post('/login', async (req: AuthRequest, res: Response) => {
         companyId: user.companyId,
       },
       JWT_SECRET,
-      { expiresIn: '24h' }
+      { expiresIn: '7d' }
     );
 
+    const subStatus = await resolveUserSubscription(user);
     return res.json({
       token,
       user: {
@@ -452,9 +465,11 @@ router.post('/login', async (req: AuthRequest, res: Response) => {
         role: user.role,
         companyId: user.companyId,
         createdAt: user.createdAt,
-        isMaster: user.email === 'mayank074518@gmail.com' || user.role === 'SUPER_ADMIN',
+        isMaster: user.email === 'mayank074518@gmail.com' || user.email === 'admin@talentai.com' || user.role === 'SUPER_ADMIN',
+        isPaid: subStatus.isPaid,
+        activePlan: subStatus.activePlan,
       },
-      company: user.company,
+      company: user.company ? { ...user.company, plan: subStatus.activePlan } : null,
     });
   } catch (error) {
     console.error('Login error:', error);
@@ -485,7 +500,15 @@ router.get('/me', authenticateToken, async (req: AuthRequest, res: Response) => 
       return res.status(404).json({ error: 'User not found' });
     }
 
-    return res.json({ user });
+    const subStatus = await resolveUserSubscription(user);
+    return res.json({
+      user: {
+        ...user,
+        isPaid: subStatus.isPaid,
+        activePlan: subStatus.activePlan,
+        isMaster: user.email === 'mayank074518@gmail.com' || user.email === 'admin@talentai.com' || user.role === 'SUPER_ADMIN',
+      },
+    });
   } catch (error) {
     console.error('Get profile error:', error);
     return res.status(500).json({ error: 'Internal server error' });
