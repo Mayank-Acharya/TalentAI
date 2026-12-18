@@ -6,6 +6,7 @@ import {
   FileCode, RefreshCw, CheckCircle2, ChevronLeft, Globe
 } from 'lucide-react';
 import { useI18n, UI_LANGUAGES, translateStructuredProblemAPI } from '../i18n/I18nContext';
+import ActionDialog, { ActionDialogState, INITIAL_DIALOG_STATE } from '../components/ActionDialog';
 
 const DIFF_STYLE: Record<string, { color: string; bg: string; border: string }> = {
   EASY: { color: '#16a34a', bg: 'rgba(22,163,74,0.1)', border: 'rgba(22,163,74,0.3)' },
@@ -85,6 +86,7 @@ interface SessionProps {
 export default function Session({ token: propToken }: SessionProps) {
   const token = propToken || (typeof window !== 'undefined' ? window.location.pathname.split('/').pop() || window.location.hash.split('/').pop() || '' : '');
   const { lang, langConfig, setLang, t } = useI18n();
+  const [dialog, setDialog] = useState<ActionDialogState>(INITIAL_DIALOG_STATE);
 
   // Data
   const [session, setSession] = useState<any>(null);
@@ -282,7 +284,7 @@ export default function Session({ token: propToken }: SessionProps) {
       setCameraActive(true);
       if (videoRef.current) videoRef.current.srcObject = stream;
     } catch {
-      alert('Camera and microphone permissions are required.');
+      setDialog({ open: true, mode: 'notice', tone: 'warning', title: 'Camera & Microphone Required', message: 'Camera and microphone permissions are required to proceed with your proctored interview session.' });
     }
   };
 
@@ -359,7 +361,7 @@ export default function Session({ token: propToken }: SessionProps) {
       loadQuestion(0);
       startContinuousRecording(mediaStream || undefined);
     } catch {
-      alert('Failed to initialize session');
+      setDialog({ open: true, mode: 'notice', tone: 'danger', title: 'Initialization Failed', message: 'Failed to initialize interview session. Please check your connection and retry.' });
     }
   };
 
@@ -492,16 +494,13 @@ export default function Session({ token: propToken }: SessionProps) {
         loadQuestion(currentIdx + 1);
       }
     } catch (err: any) {
-      alert(err?.message || 'Failed to save response');
+      setDialog({ open: true, mode: 'notice', tone: 'danger', title: 'Save Failed', message: err?.message || 'Failed to save response. Please try again.' });
     } finally {
       setSubmittingAnswer(false);
     }
   };
 
-  // Final submit at the end
-  const handleFinalSubmitInterview = async () => {
-    if (!confirm('Are you sure you want to finish and submit your interview? All your answered solutions and proctoring video will be evaluated.')) return;
-    
+  const executeFinalSubmitInterview = async () => {
     setSubmittingAnswer(true);
     try {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -522,10 +521,24 @@ export default function Session({ token: propToken }: SessionProps) {
       stopMedia();
       setFlow('COMPLETED');
     } catch {
-      alert('Failed to submit interview session');
+      setDialog({ open: true, mode: 'notice', tone: 'danger', title: 'Submission Failed', message: 'Failed to submit interview session. Please try again.' });
     } finally {
       setSubmittingAnswer(false);
     }
+  };
+
+  // Final submit at the end
+  const handleFinalSubmitInterview = () => {
+    setDialog({
+      open: true,
+      mode: 'confirm',
+      tone: 'warning',
+      title: 'Finish & Submit Interview?',
+      message: 'Are you sure you want to finish and submit your interview? All your answered solutions and proctoring video will be submitted for evaluation.',
+      confirmLabel: 'Yes, Submit Interview',
+      cancelLabel: 'Continue Solving',
+      onConfirm: executeFinalSubmitInterview,
+    });
   };
 
   /* Derive Question & Test Cases */
@@ -1189,6 +1202,7 @@ export default function Session({ token: propToken }: SessionProps) {
         Secured by TalentAI plagiarism tracking · All activity is monitored and recorded.
       </footer>
 
+      <ActionDialog dialog={dialog} onClose={() => setDialog(INITIAL_DIALOG_STATE)} />
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
     </div>
   );

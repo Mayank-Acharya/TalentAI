@@ -8,6 +8,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip,
   ResponsiveContainer, Cell, CartesianGrid
 } from 'recharts';
+import ActionDialog, { ActionDialogState, INITIAL_DIALOG_STATE } from '../components/ActionDialog';
 
 interface DashboardProps {
   token: string;
@@ -33,6 +34,7 @@ const STATUS_MAP: Record<string, { label: string; color: string; bg: string }> =
 export default function Dashboard({ token, onTabChange }: DashboardProps) {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [dialog, setDialog] = useState<ActionDialogState>(INITIAL_DIALOG_STATE);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [sessionToDelete, setSessionToDelete] = useState<any>(null);
@@ -68,7 +70,7 @@ export default function Dashboard({ token, onTabChange }: DashboardProps) {
       setShowBulkDeleteModal(false);
       fetchData(true);
     } catch (err: any) {
-      alert(err.message || 'Error deleting selected sessions');
+      setDialog({ open: true, mode: 'notice', tone: 'danger', title: 'Delete Failed', message: err.message || 'Error deleting selected sessions' });
     } finally {
       setDeletingBulk(false);
     }
@@ -114,7 +116,7 @@ export default function Dashboard({ token, onTabChange }: DashboardProps) {
       setSessionToDelete(null);
       fetchData(true);
     } catch (err: any) {
-      alert(err.message || 'Error deleting session');
+      setDialog({ open: true, mode: 'notice', tone: 'danger', title: 'Delete Failed', message: err.message || 'Error deleting session' });
     } finally {
       setDeletingSession(false);
     }
@@ -514,18 +516,18 @@ export default function Dashboard({ token, onTabChange }: DashboardProps) {
                             background: 'linear-gradient(135deg, #7c3aed, #4f46e5)', color: '#fff',
                             fontSize: '0.7rem', fontWeight: 900, flexShrink: 0,
                           }}>
-                            {session.candidate.name.charAt(0)}
+                            {(session.candidate?.name || '?').charAt(0)}
                           </div>
                           <span
                             style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.82rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                            title={session.candidate.name}
+                            title={session.candidate?.name || 'Candidate'}
                           >
-                            {truncate(session.candidate.name, 22)}
+                            {truncate(session.candidate?.name || 'Candidate', 22)}
                           </span>
                         </div>
                       </td>
-                      <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem', maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={session.interview.title}>
-                        {truncate(session.interview.title, 26)}
+                      <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem', maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={session.interview?.title || 'Assessment'}>
+                        {truncate(session.interview?.title || 'Assessment', 26)}
                       </td>
                       <td>
                         <code style={{
@@ -533,7 +535,7 @@ export default function Dashboard({ token, onTabChange }: DashboardProps) {
                           background: 'rgba(124,58,237,0.08)', color: '#7c3aed',
                           border: '1px solid rgba(124,58,237,0.15)',
                         }}>
-                          {session.token.slice(0, 10)}…
+                          {(session.token || '').slice(0, 10)}…
                         </code>
                       </td>
                       <td>
@@ -559,7 +561,13 @@ export default function Dashboard({ token, onTabChange }: DashboardProps) {
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                           {session.status === 'COMPLETED' ? (
                             <button
-                              onClick={() => onTabChange('candidates')}
+                              onClick={() => {
+                                if (session.candidateId || session.candidate?.id) {
+                                  sessionStorage.setItem('review_candidate_id', session.candidateId || session.candidate?.id);
+                                  sessionStorage.setItem('review_session_id', session.id);
+                                }
+                                onTabChange('candidates');
+                              }}
                               style={{
                                 display: 'inline-flex', alignItems: 'center', gap: 4,
                                 padding: '4px 10px', borderRadius: 8, border: '1px solid var(--border)',
@@ -726,6 +734,7 @@ export default function Dashboard({ token, onTabChange }: DashboardProps) {
           </div>
         </div>
       )}
+      <ActionDialog dialog={dialog} onClose={() => setDialog(INITIAL_DIALOG_STATE)} />
     </div>
   );
 }

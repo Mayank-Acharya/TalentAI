@@ -6,6 +6,7 @@ import {
   Phone, Smartphone, MessageSquare, Share2
 } from 'lucide-react';
 import { UI_LANGUAGES } from '../i18n/I18nContext';
+import ActionDialog, { ActionDialogState, INITIAL_DIALOG_STATE } from '../components/ActionDialog';
 
 interface InterviewsProps { token?: string; }
 
@@ -44,6 +45,7 @@ export default function Interviews({ token }: InterviewsProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [dialog, setDialog] = useState<ActionDialogState>(INITIAL_DIALOG_STATE);
 
   // Create / Edit Template Modal
   const [showModal, setShowModal] = useState(false);
@@ -326,13 +328,24 @@ export default function Interviews({ token }: InterviewsProps) {
     } catch (e: any) { setModalError(e.message); } finally { setSaving(false); }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Delete this interview template?')) return;
-    try {
-      const res = await fetch(`/api/interviews/${id}`, { method: 'DELETE', headers: hdr() });
-      if (!res.ok) throw new Error('Delete failed');
-      fetchInterviews();
-    } catch (e: any) { setError(e.message); }
+  const handleDelete = (iv: any) => {
+    setDialog({
+      open: true,
+      mode: 'confirm',
+      tone: 'danger',
+      title: 'Delete Interview Template?',
+      message: `Are you sure you want to permanently delete "${iv.title || 'this interview template'}"?\n\nExisting questions in this template will be removed. This action cannot be undone.`,
+      confirmLabel: 'Yes, Delete Template',
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/interviews/${iv.id}`, { method: 'DELETE', headers: hdr() });
+          if (!res.ok) throw new Error('Delete failed');
+          fetchInterviews();
+        } catch (e: any) {
+          setError(e.message || 'Delete failed');
+        }
+      },
+    });
   };
 
   const openEdit = (iv: any) => {
@@ -439,7 +452,7 @@ export default function Interviews({ token }: InterviewsProps) {
                     <h3 style={s({ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-primary)', margin: 0, lineHeight: 1.35, flex: 1 })}>{iv.title}</h3>
                     <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
                       <button onClick={() => openEdit(iv)} title="Edit" style={s({ width: 30, height: 30, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-secondary)', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' })}><Edit2 size={13} /></button>
-                      <button onClick={() => handleDelete(iv.id)} title="Delete" style={s({ width: 30, height: 30, borderRadius: 8, border: '1px solid rgba(239,68,68,0.2)', background: 'rgba(239,68,68,0.06)', color: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' })}><Trash2 size={13} /></button>
+                      <button onClick={() => handleDelete(iv)} title="Delete" style={s({ width: 30, height: 30, borderRadius: 8, border: '1px solid rgba(239,68,68,0.2)', background: 'rgba(239,68,68,0.06)', color: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' })}><Trash2 size={13} /></button>
                     </div>
                   </div>
                   {iv.description && <p style={s({ color: 'var(--text-secondary)', fontSize: '0.78rem', lineHeight: 1.5, margin: 0 })}>{iv.description}</p>}
@@ -949,6 +962,7 @@ export default function Interviews({ token }: InterviewsProps) {
         </div>
       )}
 
+      <ActionDialog dialog={dialog} onClose={() => setDialog(INITIAL_DIALOG_STATE)} />
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
     </div>
   );

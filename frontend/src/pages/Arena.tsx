@@ -8,6 +8,7 @@ import {
   UserCheck, MessageSquare, Send, Glasses, Copy
 } from 'lucide-react';
 import { useI18n, translateStructuredProblemAPI } from '../i18n/I18nContext';
+import ActionDialog, { ActionDialogState, INITIAL_DIALOG_STATE } from '../components/ActionDialog';
 
 interface ArenaProps {
   token: string;
@@ -113,6 +114,7 @@ type AppView = 'leaderboard' | 'friends' | 'battle' | 'myResult' | 'waiting' | '
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export default function Arena({ token }: ArenaProps) {
+  const [dialog, setDialog] = useState<ActionDialogState>(INITIAL_DIALOG_STATE);
   // ── Core state ───────────────────────────────────────────────────────────
   const [view, setView] = useState<AppView>('leaderboard');
   const [profile, setProfile] = useState<any>(null);
@@ -179,12 +181,12 @@ export default function Arena({ token }: ArenaProps) {
   const handleAddRandomFriend = async () => {
     const candidateList = students.filter(st => st.userId !== profile?.userId && st.friendship?.status !== 'ACCEPTED' && st.friendship?.status !== 'PENDING');
     if (candidateList.length === 0) {
-      alert('No new candidates available to add right now!');
+      setDialog({ open: true, mode: 'notice', tone: 'info', title: 'No New Candidates', message: 'No new candidates available to add right now!' });
       return;
     }
     const randomUser = candidateList[Math.floor(Math.random() * candidateList.length)];
     await handleSendFriendRequest(randomUser.userId);
-    alert(`Friend request sent to ${randomUser.name}!`);
+    setDialog({ open: true, mode: 'notice', tone: 'success', title: 'Friend Request Sent', message: `Friend request sent to ${randomUser.name}!` });
   };
 
   // Matchmaking
@@ -701,9 +703,9 @@ export default function Arena({ token }: ArenaProps) {
         setChallengeCode(data.challenge?.questionCode || STARTER_TEMPLATES[language]);
         setView('pendingOutbound');
       } else {
-        alert(data.error || 'Failed to start challenge');
+        setDialog({ open: true, mode: 'notice', tone: 'danger', title: 'Challenge Failed', message: data.error || 'Failed to start challenge' });
       }
-    } catch (e) { alert('Error starting challenge'); }
+    } catch (e) { setDialog({ open: true, mode: 'notice', tone: 'danger', title: 'Challenge Error', message: 'Error starting challenge' }); }
   };
 
   // ── Submit solution ──────────────────────────────────────────────────────
@@ -750,7 +752,7 @@ export default function Arena({ token }: ArenaProps) {
         fetchLeaderboard();
       }
     } catch (e) {
-      alert('Submission error');
+      setDialog({ open: true, mode: 'notice', tone: 'danger', title: 'Submission Error', message: 'Could not submit your solution. Please try again.' });
     } finally {
       clearInterval(stepTimer);
       setIsEvaluating(false);
@@ -2009,6 +2011,7 @@ export default function Arena({ token }: ArenaProps) {
           </div>
         </div>
       )}
+      <ActionDialog dialog={dialog} onClose={() => setDialog(INITIAL_DIALOG_STATE)} />
     </div>
   );
 }

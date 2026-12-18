@@ -8,6 +8,7 @@ import {
   Target, PercentSquare, Hash, Search, Share2, Trash2, Eye, Sparkles, Globe
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import ActionDialog, { ActionDialogState, INITIAL_DIALOG_STATE } from '../components/ActionDialog';
 
 interface CandidatesProps { token: string; user?: any; }
 
@@ -185,10 +186,13 @@ const PIPELINE_COLS = [
 ];
 
 /* PDF Report Generator */
-const downloadCandidatePDF = (candidate: any, autoPrint = false) => {
+const downloadCandidatePDF = (candidate: any, autoPrint = false, onPopupBlocked?: () => void) => {
   if (!candidate) return;
   const printWindow = window.open('', '_blank', 'width=900,height=1000');
-  if (!printWindow) return alert('Please allow popups to download the PDF evaluation report.');
+  if (!printWindow) {
+    onPopupBlocked?.();
+    return;
+  }
 
   const metrics = getMetrics(candidate.sessions || []);
   const elig = eligibilityLabel(metrics.pct, metrics.avgScore);
@@ -298,7 +302,7 @@ const downloadCandidatePDF = (candidate: any, autoPrint = false) => {
         </div>
         <div style="text-align: right; font-size: 11px; color: #64748b;">
           Generated: ${new Date().toLocaleDateString()}<br/>
-          Report Token: #${candidate.id.slice(-8)}
+          Report Token: #${String(candidate.id || '').slice(-8)}
         </div>
       </div>
 
@@ -470,6 +474,10 @@ export default function Candidates({ token, user }: CandidatesProps) {
   const [overrideFeedback, setOverrideFeedback] = useState('');
 
   const [expandedSession, setExpandedSession] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState('');
+  const [dialog, setDialog] = useState<ActionDialogState>(INITIAL_DIALOG_STATE);
+  const showNotice = (title: string, message: string, tone: ActionDialogState['tone'] = 'warning') =>
+    setDialog({ open: true, mode: 'notice', tone, title, message });
   const { lang, langConfig } = useI18n();
   const [translatedTranscripts, setTranslatedTranscripts] = useState<Record<string, string>>({});
   const [translatingSessId, setTranslatingSessId] = useState<string | null>(null);
@@ -544,7 +552,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
       setCandidates(prev => prev.map(c => c.id === candidateDetail.id ? { ...c, status: newStatus } : c));
       setCandidateDetail((prev: any) => prev ? { ...prev, status: newStatus } : null);
     } catch (err: any) {
-      alert(err.message || 'Error sending decision email');
+      showNotice('Decision Email Failed', err.message || 'Error sending decision email', 'danger');
     } finally {
       setSendingDecision(false);
     }
@@ -564,14 +572,31 @@ export default function Candidates({ token, user }: CandidatesProps) {
     finally { setLoading(false); }
   };
 
-  const loadCandidateDetail = async (id: string) => {
+  const loadCandidateDetail = async (id: string, preferredSessionId?: string) => {
     setLoadingDetail(true);
+    setCandidateDetail(null);
+    setExpandedSession(null);
+    setDetailError('');
     try {
       const res = await fetch(`/api/candidates/${id}`, { headers: { Authorization: `Bearer ${token}` } });
       const data = await res.json();
-      if (res.ok) setCandidateDetail(data.candidate);
-    } catch (err) { console.error(err); }
-    finally { setLoadingDetail(false); }
+      if (!res.ok || !data.candidate) {
+        setDetailError(data?.error || 'Could not load candidate evaluation details.');
+        return;
+      }
+      setCandidateDetail(data.candidate);
+      const sessions: any[] = data.candidate.sessions || [];
+      const target =
+        (preferredSessionId && sessions.find((s: any) => s.id === preferredSessionId)) ||
+        sessions.find((s: any) => s.status === 'COMPLETED') ||
+        sessions[0];
+      if (target?.id) setExpandedSession(target.id);
+    } catch (err: any) {
+      console.error(err);
+      setDetailError(err?.message || 'Network error loading candidate evaluation.');
+    } finally {
+      setLoadingDetail(false);
+    }
   };
 
   // Delete Candidate & Session states
@@ -597,7 +622,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
       }
       setCandidateToDelete(null);
     } catch (err: any) {
-      alert(err.message || 'Error deleting candidate');
+      showNotice('Delete Candidate Failed', err.message || 'Error deleting candidate', 'danger');
     } finally {
       setDeletingCandidate(false);
     }
@@ -623,7 +648,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
       }) : prev);
       setSessionToDelete(null);
     } catch (err: any) {
-      alert(err.message || 'Error deleting session');
+      showNotice('Delete Session Failed', err.message || 'Error deleting session', 'danger');
     } finally {
       setDeletingSession(false);
     }
@@ -659,7 +684,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
       setSelectedCandidateIds([]);
       setShowBulkDeleteCandidatesModal(false);
     } catch (err: any) {
-      alert(err.message || 'Error deleting selected candidates');
+      showNotice('Bulk Delete Failed', err.message || 'Error deleting selected candidates', 'danger');
     } finally {
       setDeletingBulkCandidates(false);
     }
@@ -685,13 +710,23 @@ export default function Candidates({ token, user }: CandidatesProps) {
       setSelectedSessionIds([]);
       setShowBulkDeleteSessionsModal(false);
     } catch (err: any) {
-      alert(err.message || 'Error deleting selected sessions');
+      showNotice('Bulk Delete Failed', err.message || 'Error deleting selected sessions', 'danger');
     } finally {
       setDeletingBulkSessions(false);
     }
   };
 
-  useEffect(() => { fetchCandidates(); }, [token]);
+  useEffect(() => {
+    fetchCandidates();
+    const reviewCandId = sessionStorage.getItem('review_candidate_id');
+    const reviewSessId = sessionStorage.getItem('review_session_id') || undefined;
+    if (reviewCandId) {
+      sessionStorage.removeItem('review_candidate_id');
+      sessionStorage.removeItem('review_session_id');
+      setSelectedCandidate({ id: reviewCandId, name: 'Candidate Evaluation' });
+      loadCandidateDetail(reviewCandId, reviewSessId);
+    }
+  }, [token]);
 
   const filteredCandidates = React.useMemo(() => {
     let result = candidates;
@@ -746,7 +781,9 @@ export default function Candidates({ token, user }: CandidatesProps) {
       setShowCreateModal(false);
       setNewName(''); setNewEmail(''); setNewPhone(''); setNewResumeText('');
       fetchCandidates();
-    } catch (err: any) { alert(err.message || 'Error creating candidate'); }
+    } catch (err: any) {
+      showNotice('Create Candidate Failed', err.message || 'Error creating candidate', 'danger');
+    }
   };
 
   const [generatingInvite, setGeneratingInvite] = useState(false);
@@ -800,8 +837,9 @@ export default function Candidates({ token, user }: CandidatesProps) {
         setCandidates(prev => prev.map(c => c.id === cand.id ? { ...c, status: 'INVITED' } : c));
         fetchCandidates();
       }
-    } catch (err: any) { alert(err.message || 'Error creating invite'); }
-    finally { setGeneratingInvite(false); }
+    } catch (err: any) {
+      showNotice('Invite Error', err.message || 'Error creating invite', 'danger');
+    } finally { setGeneratingInvite(false); }
   };
 
   const handleCopyLink = () => {
@@ -819,7 +857,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
       });
       if (!res.ok) {
         const data = await res.json();
-        alert('Override failed: ' + (data.error || 'Unknown error'));
+        showNotice('Override Failed', data.error || 'Could not update evaluation score.', 'danger');
         return;
       }
       // Update local state to reflect the saved override
@@ -839,7 +877,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
       }
     } catch (err) {
       console.error('Override error:', err);
-      alert('Failed to save override.');
+      showNotice('Override Error', 'Failed to save score override. Please try again.', 'danger');
     }
     setOverrideActive(null);
   };
@@ -953,7 +991,9 @@ export default function Candidates({ token, user }: CandidatesProps) {
                     if (interviews.length > 0) setInviteInterviewId(interviews[0].id);
                     setGeneratedInviteUrl('');
                     setShowInviteModal(true);
-                  } else { alert('Add a candidate first.'); }
+                  } else {
+                    showNotice('Add a Candidate First', 'Please create or add a candidate profile before sending an invite.', 'info');
+                  }
                 }}
                 className="btn btn-primary btn-sm"
               >
@@ -1126,11 +1166,11 @@ export default function Candidates({ token, user }: CandidatesProps) {
                       const interviewTitle = session.interview?.title || `Assessment #${idx + 1}`;
                       const isChecked = selectedSessionIds.includes(session.id);
                       return (
-                        <tr key={session.id}
+                          <tr key={session.id}
                           onClick={() => {
                             const found = candidates.find(c => c.id === candidateId);
                             setSelectedCandidate(found || { id: candidateId, name: candidateName || 'Candidate', email: session?.candidateEmail || '' });
-                            loadCandidateDetail(candidateId);
+                            loadCandidateDetail(candidateId, session.id);
                           }}
                           style={{ cursor: 'pointer', background: isChecked ? 'rgba(37, 99, 235, 0.05)' : undefined }}
                         >
@@ -1224,9 +1264,17 @@ export default function Candidates({ token, user }: CandidatesProps) {
                               <button
                                 onClick={async e => {
                                   e.stopPropagation();
-                                  const res = await fetch(`/api/candidates/${candidateId}`, { headers: { Authorization: `Bearer ${token}` } });
-                                  const data = await res.json();
-                                  if (res.ok && data.candidate) downloadCandidatePDF(data.candidate, false);
+                                  try {
+                                    const res = await fetch(`/api/candidates/${candidateId}`, { headers: { Authorization: `Bearer ${token}` } });
+                                    const data = await res.json();
+                                    if (res.ok && data.candidate) {
+                                      downloadCandidatePDF(data.candidate, false, () => showNotice('Popup Blocked', 'Please allow popups in your browser to view the interactive evaluation report.', 'warning'));
+                                    } else {
+                                      showNotice('Report Unavailable', data?.error || 'Could not load evaluation report.', 'danger');
+                                    }
+                                  } catch {
+                                    showNotice('Report Error', 'Failed to load evaluation report.', 'danger');
+                                  }
                                 }}
                                 style={{
                                   padding: '5px 10px', borderRadius: 8, fontSize: '0.7rem', fontWeight: 800,
@@ -1240,9 +1288,17 @@ export default function Candidates({ token, user }: CandidatesProps) {
                               <button
                                 onClick={async e => {
                                   e.stopPropagation();
-                                  const res = await fetch(`/api/candidates/${candidateId}`, { headers: { Authorization: `Bearer ${token}` } });
-                                  const data = await res.json();
-                                  if (res.ok && data.candidate) downloadCandidatePDF(data.candidate, true);
+                                  try {
+                                    const res = await fetch(`/api/candidates/${candidateId}`, { headers: { Authorization: `Bearer ${token}` } });
+                                    const data = await res.json();
+                                    if (res.ok && data.candidate) {
+                                      downloadCandidatePDF(data.candidate, true, () => showNotice('Popup Blocked', 'Please allow popups in your browser to download the PDF evaluation report.', 'warning'));
+                                    } else {
+                                      showNotice('PDF Unavailable', data?.error || 'Could not load PDF report.', 'danger');
+                                    }
+                                  } catch {
+                                    showNotice('PDF Error', 'Failed to prepare PDF report.', 'danger');
+                                  }
                                 }}
                                 style={{
                                   padding: '5px 10px', borderRadius: 8, fontSize: '0.7rem', fontWeight: 800,
@@ -1484,7 +1540,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                             fontSize: '0.75rem', fontWeight: 900, color: '#fff', flexShrink: 0,
                           }}>
-                            {c.name.charAt(0)}
+                            {(c.name || '?').charAt(0)}
                           </div>
                           <div style={{ minWidth: 0 }}>
                             <p title={c.name} style={{ fontWeight: 700, fontSize: '0.875rem', color: 'var(--text-primary)', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 160 }}>
@@ -1832,27 +1888,29 @@ export default function Candidates({ token, user }: CandidatesProps) {
                   <Trash2 style={{ width: 13, height: 13 }} /> Delete
                 </button>
                 <button
-                  onClick={() => downloadCandidatePDF(candidateDetail, false)}
+                  disabled={!candidateDetail}
+                  onClick={() => downloadCandidatePDF(candidateDetail, false, () => showNotice('Popup Blocked', 'Please allow popups in your browser to view the interactive evaluation report.', 'warning'))}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 6,
                     padding: '7px 14px', borderRadius: 9,
                     border: '1px solid rgba(37,99,235,0.3)',
                     background: 'rgba(37,99,235,0.08)',
                     color: 'var(--brand)', fontSize: '0.78rem', fontWeight: 800,
-                    cursor: 'pointer', whiteSpace: 'nowrap',
+                    cursor: candidateDetail ? 'pointer' : 'not-allowed', opacity: candidateDetail ? 1 : 0.5, whiteSpace: 'nowrap',
                   }}
                   title="View Report in New Tab"
                 >
                   <Eye style={{ width: 14, height: 14 }} /> View Report
                 </button>
                 <button
-                  onClick={() => downloadCandidatePDF(candidateDetail, true)}
+                  disabled={!candidateDetail}
+                  onClick={() => downloadCandidatePDF(candidateDetail, true, () => showNotice('Popup Blocked', 'Please allow popups in your browser to download the PDF evaluation report.', 'warning'))}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 6,
                     padding: '7px 14px', borderRadius: 9, border: 'none',
                     background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
                     color: '#fff', fontSize: '0.78rem', fontWeight: 800,
-                    cursor: 'pointer', boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
+                    cursor: candidateDetail ? 'pointer' : 'not-allowed', opacity: candidateDetail ? 1 : 0.5, boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
                     whiteSpace: 'nowrap',
                   }}
                   title="Save as PDF or Print"
@@ -1871,10 +1929,22 @@ export default function Candidates({ token, user }: CandidatesProps) {
 
             {/* Body */}
             <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px' }}>
-              {loadingDetail || !candidateDetail ? (
+              {loadingDetail ? (
                 <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--text-muted)' }}>
                   <div style={{ width: 32, height: 32, border: '3px solid var(--border)', borderTopColor: 'var(--brand)', borderRadius: '50%', animation: 'spinSlow 0.8s linear infinite', margin: '0 auto 12px' }} />
                   Loading evaluation data…
+                </div>
+              ) : !candidateDetail ? (
+                <div style={{ textAlign: 'center', padding: '48px 20px', color: 'var(--text-muted)' }}>
+                  <AlertCircle style={{ width: 32, height: 32, color: '#ef4444', margin: '0 auto 10px', opacity: 0.8 }} />
+                  <p style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--text-primary)', margin: '0 0 6px' }}>
+                    {detailError || 'Could not load evaluation report.'}
+                  </p>
+                  {selectedCandidate?.id && (
+                    <button type="button" onClick={() => loadCandidateDetail(selectedCandidate.id)} className="btn btn-primary btn-sm" style={{ marginTop: 8 }}>
+                      Retry Loading Report
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>
@@ -1969,7 +2039,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
                   })()}
 
                   {/* Skills */}
-                  {candidateDetail.resumeSkills && (
+                  {typeof candidateDetail.resumeSkills === 'string' && candidateDetail.resumeSkills.trim().length > 0 && (
                     <div style={{ background: 'var(--bg-hover)', border: '1px solid var(--border)', borderRadius: 12, padding: '12px 16px', marginBottom: 20 }}>
                       <p style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 8, margin: '0 0 8px' }}>
                         Extracted Skills
@@ -2015,7 +2085,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
                         >
                           <div>
                             <h5 style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-primary)', margin: 0 }}>
-                              {sess.interview.title}
+                              {sess.interview?.title || 'Technical Assessment'}
                             </h5>
                             <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', margin: '3px 0 0' }}>
                               {new Date(sess.createdAt).toLocaleDateString()} · {sess.answers?.length || 0} questions
@@ -2482,7 +2552,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
                                           </div>
 
                                           {/* Override panel */}
-                                          {overrideActive === ans.evaluation.id && (
+                                          {evalObj.id && overrideActive === evalObj.id && (
                                             <div style={{
                                               marginTop: 12, padding: '14px 16px', borderRadius: 10,
                                               background: 'var(--bg-primary)', border: '1px solid var(--border)',
@@ -2504,7 +2574,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
                                               <textarea rows={2} value={overrideFeedback} onChange={e => setOverrideFeedback(e.target.value)}
                                                 placeholder="Override feedback note…"
                                                 style={{ ...inputStyle, fontFamily: 'Inter, sans-serif', resize: 'vertical', marginBottom: 10 }} />
-                                              <button onClick={() => handleScoreOverride(ans.id, ans.evaluation.id)}
+                                              <button onClick={() => handleScoreOverride(ans.id, evalObj.id)}
                                                 style={{
                                                   width: '100%', padding: '9px', borderRadius: 10, border: 'none',
                                                   background: 'var(--brand)', color: '#fff', fontWeight: 700, fontSize: '0.84rem', cursor: 'pointer',
@@ -3111,6 +3181,7 @@ export default function Candidates({ token, user }: CandidatesProps) {
           </div>
         </div>
       )}
+      <ActionDialog dialog={dialog} onClose={() => setDialog(INITIAL_DIALOG_STATE)} />
     </div>
   );
 }

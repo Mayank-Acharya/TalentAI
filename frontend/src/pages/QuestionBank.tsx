@@ -54,6 +54,7 @@ import { CP31_DATA, CP31_RATINGS, CP31Problem } from "../data/cp31Sheet";
 import NoraAvatar from "../components/NoraAvatar";
 import { useI18n, translateStructuredProblemAPI } from "../i18n/I18nContext";
 import { speakNoraFemale, captureVideoFrameBase64 } from "../utils/noraMedia";
+import ActionDialog, { ActionDialogState, INITIAL_DIALOG_STATE } from "../components/ActionDialog";
 
 interface QuestionBankProps {
   token?: string;
@@ -477,6 +478,7 @@ const CATEGORIES = [
 ];
 
 export default function QuestionBank({ token }: QuestionBankProps) {
+  const [dialog, setDialog] = useState<ActionDialogState>(INITIAL_DIALOG_STATE);
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState("ALL");
   const [diffFilter, setDiffFilter] = useState<"ALL" | "EASY" | "MEDIUM" | "HARD">("ALL");
@@ -759,7 +761,7 @@ export default function QuestionBank({ token }: QuestionBankProps) {
   const toggleNoraVoice = () => {
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRec) {
-      alert('Voice recognition requires Chrome or Edge.');
+      setDialog({ open: true, mode: "notice", tone: "warning", title: "Voice Input Unsupported", message: "Voice recognition requires Chrome or Edge browser support." });
       return;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel();
@@ -1029,7 +1031,7 @@ export default function QuestionBank({ token }: QuestionBankProps) {
         }
       }
     } catch (e) {
-      alert("Evaluation failed. Please try again.");
+      setDialog({ open: true, mode: "notice", tone: "danger", title: "Evaluation Failed", message: "AI evaluation failed. Please try again." });
     } finally {
       clearInterval(stepTimer);
       setIsEvaluating(false);
@@ -1085,23 +1087,32 @@ export default function QuestionBank({ token }: QuestionBankProps) {
     });
   }, [cp31Rating, cp31Filter, cp31Search, cp31Solved, cp31AllList]);
 
-  const handleDeleteCustomQuestion = async (qId: string, e: React.MouseEvent) => {
+  const handleDeleteCustomQuestion = (qId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!confirm('Delete this custom question?')) return;
-    try {
-      const res = await fetch(`/api/question-bank/${qId}`, {
-        method: 'DELETE',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (res.ok) {
-        setCustomQs(prev => prev.filter(q => q.id !== qId));
-      } else {
-        const d = await res.json().catch(() => ({}));
-        alert(d.error || 'Only recruiters/admins can delete custom questions.');
-      }
-    } catch {
-      alert('Failed to delete question.');
-    }
+    setDialog({
+      open: true,
+      mode: "confirm",
+      tone: "danger",
+      title: "Delete Custom Question?",
+      message: "Are you sure you want to permanently delete this custom question? This action cannot be undone.",
+      confirmLabel: "Yes, Delete Question",
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/question-bank/${qId}`, {
+            method: 'DELETE',
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+          if (res.ok) {
+            setCustomQs(prev => prev.filter(q => q.id !== qId));
+          } else {
+            const d = await res.json().catch(() => ({}));
+            setDialog({ open: true, mode: "notice", tone: "danger", title: "Permission Required", message: d.error || 'Only recruiters/admins can delete custom questions.' });
+          }
+        } catch {
+          setDialog({ open: true, mode: "notice", tone: "danger", title: "Delete Failed", message: 'Failed to delete custom question.' });
+        }
+      },
+    });
   };
 
   const handleCreate = async () => {
@@ -2222,6 +2233,7 @@ export default function QuestionBank({ token }: QuestionBankProps) {
         </>
       )}
 
+      <ActionDialog dialog={dialog} onClose={() => setDialog(INITIAL_DIALOG_STATE)} />
       <style>{`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         @keyframes noraFloat { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-7px); } }

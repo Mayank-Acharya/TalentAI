@@ -7,6 +7,7 @@ import {
   ExternalLink, Code2, Database, Cloud, Terminal, Compass,
   TrendingUp, ArrowRight, Printer, Eye
 } from 'lucide-react';
+import ActionDialog, { ActionDialogState, INITIAL_DIALOG_STATE } from '../components/ActionDialog';
 
 interface ResumeParserProps {
   token: string;
@@ -31,6 +32,7 @@ const DESIGNATION_PRESETS = [
 
 export default function ResumeParser({ token }: ResumeParserProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [dialog, setDialog] = useState<ActionDialogState>(INITIAL_DIALOG_STATE);
   const [inputMode, setInputMode] = useState<'file' | 'text'>('file');
   const [pastedText, setPastedText] = useState('');
   const [loading, setLoading] = useState(false);
@@ -186,7 +188,7 @@ export default function ResumeParser({ token }: ResumeParserProps) {
 
     const printWindow = window.open('', '_blank', 'width=950,height=1050');
     if (!printWindow) {
-      alert('Please allow popups to export the candidate evaluation PDF report.');
+      setDialog({ open: true, mode: 'notice', tone: 'warning', title: 'Popup Blocked', message: 'Please allow popups in your browser to export the candidate evaluation PDF report.' });
       return;
     }
 
@@ -1134,6 +1136,7 @@ export default function ResumeParser({ token }: ResumeParserProps) {
         </div>
 
       </div>
+      <ActionDialog dialog={dialog} onClose={() => setDialog(INITIAL_DIALOG_STATE)} />
     </div>
   );
 }

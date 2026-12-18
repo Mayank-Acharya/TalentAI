@@ -464,10 +464,54 @@ function AppInner() {
   );
 }
 
+class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { hasError: boolean; errorMsg: string }> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, errorMsg: '' };
+  }
+  static getDerivedStateFromError(error: any) {
+    return { hasError: true, errorMsg: error?.message || 'Unexpected rendering error' };
+  }
+  componentDidCatch(error: any) {
+    console.error('TalentAI UI Error:', error);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen w-screen flex items-center justify-center p-6" style={{ background: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
+          <div style={{ maxWidth: 460, width: '100%', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 18, padding: 28, textAlign: 'center', boxShadow: '0 20px 50px rgba(0,0,0,0.25)' }}>
+            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem', fontWeight: 900 }}>Something went wrong rendering this view</h2>
+            <p style={{ margin: '0 0 18px', fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>{this.state.errorMsg}</p>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false, errorMsg: '' })}
+                style={{ padding: '9px 16px', borderRadius: 10, border: 'none', background: '#2563eb', color: '#fff', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer' }}
+              >
+                Recover View
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                style={{ padding: '9px 16px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer' }}
+              >
+                Reload Page
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <I18nProvider>
-      <AppInner />
-    </I18nProvider>
+    <AppErrorBoundary>
+      <I18nProvider>
+        <AppInner />
+      </I18nProvider>
+    </AppErrorBoundary>
   );
 }

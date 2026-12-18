@@ -226,7 +226,7 @@ export default function NoraCopilotWidget({ token, user }: NoraCopilotWidgetProp
   const toggleVoice = () => {
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRec) {
-      alert('Voice input requires Chrome or Edge.');
+      setMessages((prev) => [...prev, { role: 'nora', text: 'Voice input requires Chrome or Edge (Web Speech API). You can type your question or share your screen anytime!' }]);
       return;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
