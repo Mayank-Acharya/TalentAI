@@ -35,10 +35,10 @@ function resolveFrontendUrl(req: AuthRequest): string {
 
 function isOwnerUser(user?: AuthRequest['user']): boolean {
   if (!user) return false;
+  const founderEmail = (process.env.FOUNDER_EMAIL || 'mayankacharya0701@gmail.com').trim().toLowerCase();
   return (
     user.role === 'SUPER_ADMIN' ||
-    user.email === 'mayank074518@gmail.com' ||
-    user.email === 'admin@talentai.com'
+    String(user.email || '').trim().toLowerCase() === founderEmail
   );
 }
 

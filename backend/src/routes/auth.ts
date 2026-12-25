@@ -9,9 +9,15 @@ import { sendWelcomeEmail } from '../services/mailer';
 const router = Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'mock-jwt-secret-for-local-development-987654';
 const PAID_PLANS = ['STUDENT', 'STUDENT_PRO', 'ORGANISATION', 'GLOBAL_GROWTH', 'GROWTH', 'ENTERPRISE', 'PRO'];
+const FOUNDER_EMAIL = (process.env.FOUNDER_EMAIL || 'mayankacharya0701@gmail.com').trim().toLowerCase();
+
+function isFounderAccount(user?: { email?: string | null; role?: string | null }): boolean {
+  if (!user) return false;
+  return user.role === 'SUPER_ADMIN' || String(user.email || '').trim().toLowerCase() === FOUNDER_EMAIL;
+}
 
 async function resolveUserSubscription(user: { id: string; email: string; role: string; companyId: string | null }) {
-  if (user.email === 'mayank074518@gmail.com' || user.email === 'admin@talentai.com' || user.role === 'SUPER_ADMIN') {
+  if (isFounderAccount(user)) {
     return { isPaid: true, activePlan: 'ENTERPRISE' };
   }
   const now = new Date();
@@ -277,7 +283,7 @@ router.post('/social-login', async (req: AuthRequest, res: Response) => {
         role: user.role,
         companyId: user.companyId,
         createdAt: user.createdAt,
-        isMaster: user.email === 'mayank074518@gmail.com' || user.role === 'SUPER_ADMIN',
+        isMaster: isFounderAccount(user),
         isPaid: subStatus.isPaid,
         activePlan: subStatus.activePlan,
       },
@@ -348,79 +354,6 @@ router.post('/demo-login', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// 1e. Master Owner Login (Lifetime Permanent VIP Access for Creator/Owner)
-router.post('/master-login', async (req: AuthRequest, res: Response) => {
-  try {
-    let masterUser = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: 'mayank074518@gmail.com' },
-          { email: 'admin@talentai.com' }
-        ]
-      },
-      include: { company: true },
-    });
-
-    let company = await prisma.company.findFirst({ where: { name: 'TalentAI Systems' } });
-    if (!company) {
-      company = await prisma.company.create({ data: { name: 'TalentAI Systems' } });
-    }
-
-    if (!masterUser) {
-      const passwordHash = await bcrypt.hash('mayankadmin2026', 10);
-      masterUser = await prisma.user.create({
-        data: {
-          email: 'mayank074518@gmail.com',
-          name: 'Mayank Kumar Acharya (Founder)',
-          passwordHash,
-          role: 'SUPER_ADMIN',
-          companyId: company.id,
-        },
-        include: { company: true },
-      });
-
-      // Grant lifetime subscription
-      await prisma.subscription.create({
-        data: {
-          companyId: company.id,
-          plan: 'ENTERPRISE',
-          status: 'ACTIVE',
-          expiresAt: new Date(Date.now() + 100 * 365 * 24 * 60 * 60 * 1000), // 100 years
-        },
-      });
-    }
-
-    const token = jwt.sign(
-      {
-        id: masterUser.id,
-        email: masterUser.email,
-        role: 'SUPER_ADMIN',
-        companyId: masterUser.companyId,
-      },
-      JWT_SECRET,
-      { expiresIn: '365d' }
-    );
-
-    return res.json({
-      token,
-      user: {
-        id: masterUser.id,
-        name: masterUser.name,
-        email: masterUser.email,
-        role: 'SUPER_ADMIN',
-        companyId: masterUser.companyId,
-        isMaster: true,
-        createdAt: masterUser.createdAt,
-      },
-      company: masterUser.company || company,
-      isMaster: true,
-    });
-  } catch (error) {
-    console.error('Master login error:', error);
-    return res.status(500).json({ error: 'Failed to access Master account' });
-  }
-});
-
 // 2. Login
 router.post('/login', async (req: AuthRequest, res: Response) => {
   const { email, password } = req.body;
@@ -430,8 +363,9 @@ router.post('/login', async (req: AuthRequest, res: Response) => {
   }
 
   try {
-    const user = await prisma.user.findUnique({
-      where: { email },
+    const cleanEmail = String(email).trim();
+    const user = await prisma.user.findFirst({
+      where: { email: { equals: cleanEmail, mode: 'insensitive' } },
       include: { company: true },
     });
 
@@ -465,7 +399,7 @@ router.post('/login', async (req: AuthRequest, res: Response) => {
         role: user.role,
         companyId: user.companyId,
         createdAt: user.createdAt,
-        isMaster: user.email === 'mayank074518@gmail.com' || user.email === 'admin@talentai.com' || user.role === 'SUPER_ADMIN',
+        isMaster: isFounderAccount(user),
         isPaid: subStatus.isPaid,
         activePlan: subStatus.activePlan,
       },
@@ -506,7 +440,7 @@ router.get('/me', authenticateToken, async (req: AuthRequest, res: Response) => 
         ...user,
         isPaid: subStatus.isPaid,
         activePlan: subStatus.activePlan,
-        isMaster: user.email === 'mayank074518@gmail.com' || user.email === 'admin@talentai.com' || user.role === 'SUPER_ADMIN',
+        isMaster: isFounderAccount(user),
       },
     });
   } catch (error) {
@@ -515,13 +449,13 @@ router.get('/me', authenticateToken, async (req: AuthRequest, res: Response) => 
   }
 });
 
-// 4. Update Current User Profile & Optional Password Change
+// 4. Update Current User Profile & Optional Email / Password Change
 router.put('/me', authenticateToken, async (req: AuthRequest, res: Response) => {
   if (!req.user) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
-  const { name, currentPassword, newPassword } = req.body;
+  const { name, email: newEmail, currentPassword, newPassword } = req.body;
 
   try {
     const existing = await prisma.user.findUnique({
@@ -532,6 +466,23 @@ router.put('/me', authenticateToken, async (req: AuthRequest, res: Response) => 
     }
 
     let passwordHashUpdate: string | undefined = undefined;
+    let emailUpdate: string | undefined = undefined;
+
+    if (newEmail && String(newEmail).trim().toLowerCase() !== existing.email.toLowerCase()) {
+      if (!currentPassword) {
+        return res.status(400).json({ error: 'Current password is required to change your email' });
+      }
+      const isMatch = await bcrypt.compare(currentPassword, existing.passwordHash);
+      if (!isMatch) {
+        return res.status(400).json({ error: 'Current password does not match' });
+      }
+      const normalizedEmail = String(newEmail).trim().toLowerCase();
+      const collision = await prisma.user.findFirst({ where: { email: { equals: normalizedEmail, mode: 'insensitive' } } });
+      if (collision && collision.id !== existing.id) {
+        return res.status(409).json({ error: 'Email is already registered to another account' });
+      }
+      emailUpdate = normalizedEmail;
+    }
 
     if (newPassword) {
       if (!currentPassword) {
@@ -551,6 +502,7 @@ router.put('/me', authenticateToken, async (req: AuthRequest, res: Response) => 
       where: { id: req.user.id },
       data: {
         ...(name ? { name: String(name).trim() } : {}),
+        ...(emailUpdate ? { email: emailUpdate } : {}),
         ...(passwordHashUpdate ? { passwordHash: passwordHashUpdate } : {}),
       },
       select: {

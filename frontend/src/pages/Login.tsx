@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Brain, Lock, Mail, User, Building, AlertCircle,
   ArrowLeft, Eye, EyeOff, CheckCircle2, GraduationCap, Building2,
@@ -102,47 +102,6 @@ export default function Login({ onAuthSuccess, onNavigate, onOpenPaywall }: Logi
       onAuthSuccess(data.token, data.user, data.company);
     } catch (err: any) {
       setError(err.message || 'An error occurred. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Secret keyboard shortcut for Master Owner (Alt+M)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.altKey && (e.key === 'm' || e.key === 'M')) || (e.ctrlKey && e.shiftKey && (e.key === 'm' || e.key === 'M'))) {
-        e.preventDefault();
-        handleMasterOwnerLogin();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
-  // 1-Click Master Owner VIP Login (Creator/Owner Bypass)
-  const handleMasterOwnerLogin = async () => {
-    setLoading(true);
-    setError('');
-    setSuccess('');
-
-    try {
-      const res = await fetch('/api/auth/master-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Master login failed');
-
-      localStorage.setItem('token', data.token);
-      localStorage.setItem('user', JSON.stringify(data.user));
-      if (data.company) localStorage.setItem('company', JSON.stringify(data.company));
-      
-      // Clear demo lock for master owner
-      localStorage.removeItem('talentai_demo_locked');
-
-      onAuthSuccess(data.token, data.user, data.company);
-    } catch (err: any) {
-      setError(err.message || 'Master login failed');
     } finally {
       setLoading(false);
     }
@@ -284,15 +243,6 @@ export default function Login({ onAuthSuccess, onNavigate, onOpenPaywall }: Logi
               {authMode === 'org_signup' && 'Full recruitment suite with proctoring & analytics for ₹1,999/mo.'}
             </p>
           </div>
-
-          {/* Secret Invisible Master Owner Login Button (Invisible to others) */}
-          <button
-            type="button"
-            onClick={handleMasterOwnerLogin}
-            title="TalentAI Founder Access"
-            className="w-full h-1 opacity-0 cursor-default focus:outline-none mb-2"
-            tabIndex={-1}
-          />
 
           {/* Alerts */}
           {error && (

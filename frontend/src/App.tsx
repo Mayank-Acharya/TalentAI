@@ -108,8 +108,7 @@ function AppInner() {
 
   const isMasterOwner = user?.isMaster === true || 
     user?.role === 'SUPER_ADMIN' || 
-    user?.email === 'mayank074518@gmail.com' || 
-    user?.email === 'admin@talentai.com';
+    user?.email?.toLowerCase() === 'mayankacharya0701@gmail.com';
 
   const isStudent = user?.role === 'STUDENT';
 
