@@ -56,6 +56,8 @@ model Candidate {
   sessions             InterviewSession[]
 
   @@unique([email, companyId])
+  @@index([companyId, createdAt])
+  @@index([companyId, status])
 }
 
 model Interview {
@@ -73,6 +75,8 @@ model Interview {
   createdAt                DateTime           @default(now())
   questions                Question[]
   sessions                 InterviewSession[]
+
+  @@index([companyId, isTemplate, createdAt])
 }
 
 model Question {
@@ -129,6 +133,9 @@ model InterviewSession {
   createdAt         DateTime          @default(now())
   answers           Answer[]
   plagiarismReport  PlagiarismReport?
+
+  @@index([candidateId, status])
+  @@index([status, createdAt])
 }
 
 model Answer {
@@ -184,6 +191,9 @@ model Subscription {
 
   @@index([userId])
   @@index([companyId])
+  @@index([status, createdAt])
+  @@index([userId, status])
+  @@index([companyId, status])
 }
 
 model Notification {
@@ -222,6 +232,8 @@ model QuestionBankItem {
   guide           String?
   leetcodeId      Int?
   createdAt       DateTime @default(now())
+
+  @@index([companyId, createdAt])
 }
 
 // ── Arena / Social Models ────────────────────────────────────────────
@@ -271,5 +283,9 @@ model Challenge {
   startedAt       DateTime?
   endedAt         DateTime?
   createdAt       DateTime @default(now())
+
+  @@index([status, createdAt])
+  @@index([challengerId, status])
+  @@index([challengedId, status])
 }
 

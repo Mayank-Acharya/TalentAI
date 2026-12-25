@@ -3,6 +3,14 @@ import { prisma } from '../services/db';
 import { authenticateToken, AuthRequest } from '../middleware/auth';
 import { evaluateAnswer } from '../services/ai';
 import {
+  getArenaQueue,
+  upsertArenaQueueEntry,
+  removeArenaQueueEntry,
+  popArenaMatchCandidate,
+  sharedGetJson,
+  sharedSetJson,
+} from '../services/sharedStore';
+import {
   fetchCombinedCatalog,
   fetchAllProblems,
   fetchCPProblems,
@@ -17,9 +25,6 @@ import {
 const router = Router();
 
 export type ArenaMode = 'EASY' | 'MEDIUM' | 'HARD' | 'BLINDFOLD';
-
-// Short-lived cache + fast timeout so matchmaking never hangs waiting on external LeetCode GraphQL
-const arenaProblemDetailCache = new Map<string, any>();
 
 // Helper to pick a non-repeating rich question from LeetCode catalog based on selected Arena level
 async function pickUnusedQuestion(userA: string, userB: string, mode: ArenaMode = 'MEDIUM') {
@@ -73,7 +78,8 @@ async function pickUnusedQuestion(userA: string, userB: string, mode: ArenaMode 
     const enriched = enrichProblem(p);
     const slug = p.titleSlug || p.slug || titleToSlug(p.title);
     if (slug) {
-      const cached = arenaProblemDetailCache.get(slug);
+      const cacheKey = `arena:prob:${slug}`;
+      const cached = await sharedGetJson<any>(cacheKey);
       if (cached?.text && cached.text.length > 40) {
         enriched.text = cached.text;
       } else {
@@ -83,7 +89,7 @@ async function pickUnusedQuestion(userA: string, userB: string, mode: ArenaMode 
             new Promise<null>(resolve => setTimeout(() => resolve(null), 1200)),
           ]);
           if (liveDetails && liveDetails.text && liveDetails.text.length > 40) {
-            arenaProblemDetailCache.set(slug, liveDetails);
+            await sharedSetJson(cacheKey, liveDetails, 1800);
             enriched.text = liveDetails.text;
           }
         } catch {}
@@ -116,9 +122,7 @@ async function pickUnusedQuestion(userA: string, userB: string, mode: ArenaMode 
   }
 }
 
-// In-memory queue for random 1v1 matchmaking
-// Tracks { userId, joinedAt, mode: ArenaMode }
-const matchmakingQueue: { userId: string; joinedAt: number; mode: ArenaMode }[] = [];
+// Matchmaking queue backed by pluggable sharedStore (Upstash Redis REST / bounded in-memory)
 
 // ── Helpers ─────────────────────────────────────────────────────────
 
@@ -621,21 +625,18 @@ router.post('/matchmaking/join', async (req: AuthRequest, res: Response) => {
       }).catch(() => {}),
     ]);
 
-    const existingIdx = matchmakingQueue.findIndex(q => q.userId === userId);
-    if (existingIdx !== -1) matchmakingQueue.splice(existingIdx, 1);
+    await removeArenaQueueEntry(userId);
 
     // Instant match if another player is already waiting in queue (same mode preferred, else any queued player)
-    const sameModeIdx = matchmakingQueue.findIndex(q => q.userId !== userId && q.mode === mode);
-    const otherIdx = sameModeIdx !== -1 ? sameModeIdx : matchmakingQueue.findIndex(q => q.userId !== userId);
-    if (otherIdx !== -1) {
-      const [otherEntry] = matchmakingQueue.splice(otherIdx, 1);
+    const otherEntry = await popArenaMatchCandidate(userId, mode);
+    if (otherEntry) {
       const battleMode: ArenaMode = mode || otherEntry.mode || 'MEDIUM';
       const challenge = await createMatchedArenaChallenge(userId, otherEntry.userId, battleMode);
       return res.json({ success: true, matched: true, challengeId: challenge.id, mode: battleMode });
     }
 
-    matchmakingQueue.push({ userId, joinedAt: Date.now(), mode });
-    return res.json({ success: true, matched: false, mode, queuePosition: matchmakingQueue.length });
+    const updatedQueue = await upsertArenaQueueEntry({ userId, joinedAt: Date.now(), mode });
+    return res.json({ success: true, matched: false, mode, queuePosition: updatedQueue.length });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
@@ -643,8 +644,7 @@ router.post('/matchmaking/join', async (req: AuthRequest, res: Response) => {
 
 router.post('/matchmaking/leave', async (req: AuthRequest, res: Response) => {
   const userId = req.user!.id;
-  const idx = matchmakingQueue.findIndex(q => q.userId === userId);
-  if (idx !== -1) matchmakingQueue.splice(idx, 1);
+  await removeArenaQueueEntry(userId);
   return res.json({ success: true });
 });
 
@@ -686,39 +686,31 @@ router.get('/matchmaking/status', async (req: AuthRequest, res: Response) => {
     });
 
     if (active) {
-      const idx = matchmakingQueue.findIndex(q => q.userId === userId);
-      if (idx !== -1) matchmakingQueue.splice(idx, 1);
+      await removeArenaQueueEntry(userId);
       return res.json({ matched: true, challengeId: active.id });
     }
 
-    const queueIdx = matchmakingQueue.findIndex(q => q.userId === userId);
-    if (queueIdx === -1) {
+    const queue = await getArenaQueue();
+    const myQueueItem = queue.find(q => q.userId === userId);
+    if (!myQueueItem) {
       return res.json({ matched: false, inQueue: false });
     }
 
-    const myQueueItem = matchmakingQueue[queueIdx];
-    const otherEntry = matchmakingQueue.find(q => q.userId !== userId);
-
-    if (otherEntry) {
-      const idx1 = matchmakingQueue.findIndex(q => q.userId === userId);
-      if (idx1 !== -1) matchmakingQueue.splice(idx1, 1);
-      const idx2 = matchmakingQueue.findIndex(q => q.userId === otherEntry.userId);
-      if (idx2 !== -1) matchmakingQueue.splice(idx2, 1);
-
-      // Selected mode priority
-      const battleMode: ArenaMode = myQueueItem.mode || otherEntry.mode || 'MEDIUM';
-      const challenge = await createMatchedArenaChallenge(userId, otherEntry.userId, battleMode);
+    const matchedCandidate = await popArenaMatchCandidate(userId, myQueueItem.mode);
+    if (matchedCandidate) {
+      const battleMode: ArenaMode = myQueueItem.mode || matchedCandidate.mode || 'MEDIUM';
+      const challenge = await createMatchedArenaChallenge(userId, matchedCandidate.userId, battleMode);
       return res.json({ matched: true, challengeId: challenge.id });
     }
 
     // Check 60-second timeout if no other real player has joined queue
     const elapsedMs = Date.now() - (myQueueItem.joinedAt || Date.now());
     if (elapsedMs >= 60000) {
-      matchmakingQueue.splice(queueIdx, 1);
+      await removeArenaQueueEntry(userId);
       return res.json({ matched: false, timedOut: true, message: 'No matchmaking possible right now' });
     }
 
-    return res.json({ matched: false, inQueue: true, queueSize: matchmakingQueue.length, elapsedSecs: Math.floor(elapsedMs / 1000) });
+    return res.json({ matched: false, inQueue: true, queueSize: queue.length, elapsedSecs: Math.floor(elapsedMs / 1000) });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }

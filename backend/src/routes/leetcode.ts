@@ -2161,6 +2161,9 @@ router.get('/problems', async (req: AuthRequest, res: Response) => {
       return enrichProblem(p);
     });
 
+    if (!search) {
+      res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    }
     return res.json({
       total: filtered.length,
       page: pageNum,
@@ -2582,6 +2585,7 @@ router.get('/behavioral', (req: AuthRequest, res: Response) => {
       expectedGuide: 'Look for fan-out on read vs fan-out on write, push vs pull models, and caching strategies.'
     }
   ];
+  res.set('Cache-Control', 'public, max-age=600, stale-while-revalidate=1200');
   return res.json({ problems: questions });
 });
 

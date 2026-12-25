@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import https from 'https';
+import vm from 'vm';
 import { authenticateToken, AuthRequest } from '../middleware/auth';
 
 const router = Router();
@@ -307,14 +308,19 @@ const simulateCodeRun = (
 
       if (wrappedCode) {
         try {
-          const fn = new Function(wrappedCode);
-          const result = fn();
+          // Run in an isolated VM context (no process/require/fs access) with strict 1200ms CPU timeout
+          const iifeScript = `(() => { ${wrappedCode} })()`;
+          const result = vm.runInNewContext(
+            iifeScript,
+            { JSON, Math, Array, Object, String, Number, Boolean, Map, Set, RegExp, Date, parseInt, parseFloat, isNaN, isFinite },
+            { timeout: 1200 }
+          );
           actualOutput = String(result ?? '').trim();
         } catch (runErr: any) {
-          // Runtime error
+          const isTimeout = String(runErr?.message || '').toLowerCase().includes('timed out');
           return {
-            status: { id: 11, description: 'Runtime Error' },
-            stdout: null, stderr: runErr.message,
+            status: { id: isTimeout ? 5 : 11, description: isTimeout ? 'Time Limit Exceeded' : 'Runtime Error' },
+            stdout: null, stderr: isTimeout ? 'Execution exceeded 1200ms CPU timeout limit.' : runErr.message,
             compile_output: null,
             time: String((Date.now() - execStart) / 1000),
             memory: memKb,

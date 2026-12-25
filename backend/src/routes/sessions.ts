@@ -2,19 +2,13 @@ import { Router, Response } from 'express';
 import multer from 'multer';
 import { prisma } from '../services/db';
 import { evaluateAnswer } from '../services/ai';
+import { saveUploadedVideo } from '../services/storage';
 import { authenticateToken, requireRole, AuthRequest } from '../middleware/auth';
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const uploadDir = process.env.UPLOAD_DIR || 'uploads/';
-    cb(null, uploadDir);
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, `recording-${uniqueSuffix}.webm`);
-  }
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024 },
 });
-const upload = multer({ storage });
 const router = Router();
 
 // 1. Validate token and load session metadata (with questions)
@@ -151,7 +145,15 @@ router.post('/submit-answer/:token', optionalVideoUpload, async (req, res) => {
       return res.status(404).json({ error: 'Question not found' });
     }
 
-    const videoPath = videoFile ? videoFile.path.replace(/\\/g, '/') : undefined;
+    let videoPath: string | undefined;
+    if (videoFile?.buffer) {
+      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+      videoPath = await saveUploadedVideo(
+        videoFile.buffer,
+        `answer-${uniqueSuffix}.webm`,
+        videoFile.mimetype || 'video/webm'
+      );
+    }
     const promptText = answerText || '';
 
     // Upsert Answer immediately in DB (<50ms) so saving any question is instant & preserves existing videoPath
@@ -357,13 +359,17 @@ router.post('/upload-video/:token', upload.single('video'), async (req, res) => 
   const { token } = req.params;
   const videoFile = req.file;
 
-  if (!videoFile) {
+  if (!videoFile?.buffer) {
     return res.status(400).json({ error: 'Video file is required' });
   }
 
-  const normalizedPath = videoFile.path.replace(/\\/g, '/');
-
   try {
+    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+    const normalizedPath = await saveUploadedVideo(
+      videoFile.buffer,
+      `recording-${uniqueSuffix}.webm`,
+      videoFile.mimetype || 'video/webm'
+    );
     const session = await prisma.interviewSession.findUnique({
       where: { token },
       include: {

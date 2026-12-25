@@ -1,21 +1,30 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import Landing from './pages/Landing';
 import Login from './pages/Login';
 import Sidebar from './components/Sidebar';
-import Dashboard from './pages/Dashboard';
-import Interviews from './pages/Interviews';
-import QuestionBank from './pages/QuestionBank';
-import Candidates from './pages/Candidates';
-import ResumeParser from './pages/ResumeParser';
-import Billing from './pages/Billing';
-import Settings from './pages/Settings';
-import Session from './pages/Session';
-import Arena from './pages/Arena';
-import SolvedTracker from './pages/SolvedTracker';
-import AdminPanel from './pages/AdminPanel';
-import NoraCopilotWidget from './components/NoraCopilotWidget';
 import { I18nProvider, useI18n } from './i18n/I18nContext';
 import { Crown, Lock, ArrowRight, LogOut, Clock, GraduationCap, Building2, Award, Flame, Swords, Calendar } from 'lucide-react';
+
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Interviews = lazy(() => import('./pages/Interviews'));
+const QuestionBank = lazy(() => import('./pages/QuestionBank'));
+const Candidates = lazy(() => import('./pages/Candidates'));
+const ResumeParser = lazy(() => import('./pages/ResumeParser'));
+const Billing = lazy(() => import('./pages/Billing'));
+const Settings = lazy(() => import('./pages/Settings'));
+const Session = lazy(() => import('./pages/Session'));
+const Arena = lazy(() => import('./pages/Arena'));
+const SolvedTracker = lazy(() => import('./pages/SolvedTracker'));
+const AdminPanel = lazy(() => import('./pages/AdminPanel'));
+const NoraCopilotWidget = lazy(() => import('./components/NoraCopilotWidget'));
+
+function PageLoader() {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '80px 24px', width: '100%' }}>
+      <div style={{ width: 28, height: 28, border: '3px solid var(--border)', borderTopColor: 'var(--brand)', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+    </div>
+  );
+}
 
 function AppInner() {
   const { isTranslatingUI, langConfig } = useI18n();
@@ -241,7 +250,13 @@ function AppInner() {
   };
 
   // ── Page router ────────────────────────────────────
-  if (page === 'session') return <Session token={sessionToken} />;
+  if (page === 'session') {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <Session token={sessionToken} />
+      </Suspense>
+    );
+  }
 
   // Unauthenticated users
   if (!token) {
@@ -403,40 +418,44 @@ function AppInner() {
             </div>
           )}
 
-          {activeTab === 'admin-approvals' && isMasterOwner && <AdminPanel token={token} user={user} />}
-          {activeTab === 'dashboard'     && (isMasterOwner ? <AdminPanel token={token} user={user} /> : <Dashboard token={token} onTabChange={handleTabChange} />)}
-          {activeTab === 'interviews'    && (!isStudent ? <Interviews token={token} /> : <QuestionBank token={token} />)}
-          {activeTab === 'questions'     && <QuestionBank token={token} />}
-          {activeTab === 'tracker'       && <SolvedTracker token={token} />}
-          {activeTab === 'arena'         && <Arena token={token} />}
-          {activeTab === 'candidates'    && <Candidates token={token} user={user} />}
-          {activeTab === 'resume-parser' && <ResumeParser token={token} />}
-          {activeTab === 'billing'       && (
-            <Billing 
-              token={token} 
-              company={company} 
-              onCompanyUpdate={handleCompanyUpdate} 
-              user={user} 
-            />
-          )}
-          {activeTab === 'settings'      && (
-            <Settings 
-              token={token} 
-              company={company} 
-              onCompanyUpdate={handleCompanyUpdate} 
-              user={user} 
-              onUserUpdate={(updatedUser) => {
-                setUser(updatedUser);
-                localStorage.setItem('user', JSON.stringify(updatedUser));
-              }}
-            />
-          )}
+          <Suspense fallback={<PageLoader />}>
+            {activeTab === 'admin-approvals' && isMasterOwner && <AdminPanel token={token} user={user} />}
+            {activeTab === 'dashboard'     && (isMasterOwner ? <AdminPanel token={token} user={user} /> : <Dashboard token={token} onTabChange={handleTabChange} />)}
+            {activeTab === 'interviews'    && (!isStudent ? <Interviews token={token} /> : <QuestionBank token={token} />)}
+            {activeTab === 'questions'     && <QuestionBank token={token} />}
+            {activeTab === 'tracker'       && <SolvedTracker token={token} />}
+            {activeTab === 'arena'         && <Arena token={token} />}
+            {activeTab === 'candidates'    && <Candidates token={token} user={user} />}
+            {activeTab === 'resume-parser' && <ResumeParser token={token} />}
+            {activeTab === 'billing'       && (
+              <Billing 
+                token={token} 
+                company={company} 
+                onCompanyUpdate={handleCompanyUpdate} 
+                user={user} 
+              />
+            )}
+            {activeTab === 'settings'      && (
+              <Settings 
+                token={token} 
+                company={company} 
+                onCompanyUpdate={handleCompanyUpdate} 
+                user={user} 
+                onUserUpdate={(updatedUser) => {
+                  setUser(updatedUser);
+                  localStorage.setItem('user', JSON.stringify(updatedUser));
+                }}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 
       {/* ── Nora AI Recruiter Copilot / Student Mock Coach Floating Widget ── */}
       {token && user && !isMasterOwner && !isTrialExpired && !(isStudent && activeTab === 'questions') && (
-        <NoraCopilotWidget token={token} user={user} />
+        <Suspense fallback={null}>
+          <NoraCopilotWidget token={token} user={user} />
+        </Suspense>
       )}
 
       {/* ── Trial Expired Redirect Overlay (Locks app & redirects to billing) ── */}
