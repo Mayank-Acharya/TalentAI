@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Lock, CheckCircle2, QrCode, ShieldCheck, Crown, 
+  Lock, CheckCircle2, QrCode, ShieldCheck, Phone, 
   Copy, Check, AlertCircle, RefreshCw, Zap, Clock, Globe, ExternalLink
 } from 'lucide-react';
 
@@ -19,7 +19,7 @@ const PAYWALL_PLANS: Array<{ id: PaywallPlan; label: string; inr: number; usd: n
   { id: 'GLOBAL_GROWTH', label: 'Global Growth', inr: 5999, usd: 79, tag: '10+ Languages + Copilot', color: '#059669' },
 ];
 
-export default function TrialPaywall({ onUnlockAsMaster, onPaymentSuccess }: TrialPaywallProps) {
+export default function TrialPaywall({ onPaymentSuccess }: TrialPaywallProps) {
   const [selectedPlan, setSelectedPlan] = useState<PaywallPlan>('STUDENT_PRO');
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [utrNumber, setUtrNumber] = useState('');
@@ -270,21 +270,22 @@ export default function TrialPaywall({ onUnlockAsMaster, onPaymentSuccess }: Tri
               </div>
             </div>
 
-            {/* Master Owner Bypass Banner */}
+            {/* Support Helpline Banner */}
             <div className="p-3.5 rounded-2xl border text-xs flex items-center justify-between gap-2"
-              style={{ background: 'rgba(124,58,237,0.08)', borderColor: 'rgba(124,58,237,0.25)' }}>
+              style={{ background: 'rgba(16,185,129,0.08)', borderColor: 'rgba(16,185,129,0.28)' }}>
               <div className="flex items-center gap-2">
-                <Crown className="w-4 h-4 text-purple-500 shrink-0" />
-                <span className="font-bold text-[11px]" style={{ color: 'var(--text-primary)' }}>Are you the platform owner?</span>
+                <Phone className="w-4 h-4 text-emerald-500 shrink-0" />
+                <span className="font-bold text-[11px]" style={{ color: 'var(--text-primary)' }}>
+                  Payment Support Helpline
+                </span>
               </div>
-              <button
-                type="button"
-                onClick={onUnlockAsMaster}
-                className="px-3 py-1.5 rounded-xl font-black text-[11px] text-white shadow-sm"
-                style={{ background: '#7c3aed' }}
+              <a
+                href="tel:+917008185976"
+                className="px-3 py-1 rounded-xl font-black text-[11px] font-mono text-white shadow-sm"
+                style={{ background: '#059669', textDecoration: 'none' }}
               >
-                Owner VIP Login
-              </button>
+                +91 7008185976
+              </a>
             </div>
           </div>
 

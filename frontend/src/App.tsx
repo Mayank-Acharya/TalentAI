@@ -12,6 +12,7 @@ import Settings from './pages/Settings';
 import Session from './pages/Session';
 import Arena from './pages/Arena';
 import SolvedTracker from './pages/SolvedTracker';
+import AdminPanel from './pages/AdminPanel';
 import NoraCopilotWidget from './components/NoraCopilotWidget';
 import { I18nProvider, useI18n } from './i18n/I18nContext';
 import { Crown, Lock, ArrowRight, LogOut, Clock, GraduationCap, Building2, Award, Flame, Swords, Calendar } from 'lucide-react';
@@ -56,11 +57,16 @@ function AppInner() {
 
   // Load Auth data on mount
   useEffect(() => {
-    const storedUser    = localStorage.getItem('user');
+    const storedUser = localStorage.getItem('user');
     const storedCompany = localStorage.getItem('company');
-    if (storedUser)    setUser(JSON.parse(storedUser));
+    let parsedUser: any = null;
+    if (storedUser) {
+      parsedUser = JSON.parse(storedUser);
+      setUser(parsedUser);
+    }
     if (storedCompany) setCompany(JSON.parse(storedCompany));
 
+    const isFounder = parsedUser?.role === 'SUPER_ADMIN' || parsedUser?.email?.toLowerCase() === 'mayankacharya0701@gmail.com';
     const path = window.location.pathname;
     const params = new URLSearchParams(window.location.search);
     const reqTab = params.get('tab');
@@ -69,7 +75,13 @@ function AppInner() {
       if (tok) { setSessionToken(tok); setPage('session'); }
     } else if (token) {
       setPage('dashboard');
-      if (reqTab) setActiveTab(reqTab);
+      if (isFounder) {
+        setActiveTab(reqTab === 'settings' ? 'settings' : 'admin-approvals');
+      } else if (reqTab) {
+        setActiveTab(reqTab);
+      } else if (parsedUser?.role === 'STUDENT') {
+        setActiveTab('questions');
+      }
     }
   }, [token]);
 
@@ -79,25 +91,30 @@ function AppInner() {
       setServerPaid(null);
       return;
     }
-    fetch('/api/billing/subscription', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then((r) => {
-        if (r.status === 401 || r.status === 403) {
-          handleLogout();
-          return null;
-        }
-        return r.ok ? r.json() : null;
+    const checkSubscription = () => {
+      fetch('/api/billing/subscription', {
+        headers: { Authorization: `Bearer ${token}` },
       })
-      .then((d) => {
-        if (d && typeof d.isPaid === 'boolean') {
-          setServerPaid(d.isPaid);
-          if (d.activePlan) {
-            setCompany((prev: any) => (prev ? { ...prev, plan: d.activePlan } : prev));
+        .then((r) => {
+          if (r.status === 401 || r.status === 403) {
+            handleLogout();
+            return null;
           }
-        }
-      })
-      .catch(() => {});
+          return r.ok ? r.json() : null;
+        })
+        .then((d) => {
+          if (d && typeof d.isPaid === 'boolean') {
+            setServerPaid(d.isPaid);
+            if (d.activePlan) {
+              setCompany((prev: any) => (prev ? { ...prev, plan: d.activePlan } : prev));
+            }
+          }
+        })
+        .catch(() => {});
+    };
+    checkSubscription();
+    window.addEventListener('focus', checkSubscription);
+    return () => window.removeEventListener('focus', checkSubscription);
   }, [token]);
 
   // Periodic trial tick
@@ -198,7 +215,8 @@ function AppInner() {
     setUser(newUser);
     setCompany(newCompany);
     setPage('dashboard');
-    const initialTab = newUser?.role === 'STUDENT' ? 'questions' : 'dashboard';
+    const isFounder = newUser?.role === 'SUPER_ADMIN' || newUser?.email?.toLowerCase() === 'mayankacharya0701@gmail.com';
+    const initialTab = isFounder ? 'admin-approvals' : newUser?.role === 'STUDENT' ? 'questions' : 'dashboard';
     setActiveTab(initialTab);
   };
 
@@ -385,7 +403,8 @@ function AppInner() {
             </div>
           )}
 
-          {activeTab === 'dashboard'     && <Dashboard token={token} onTabChange={handleTabChange} />}
+          {activeTab === 'admin-approvals' && isMasterOwner && <AdminPanel token={token} user={user} />}
+          {activeTab === 'dashboard'     && (isMasterOwner ? <AdminPanel token={token} user={user} /> : <Dashboard token={token} onTabChange={handleTabChange} />)}
           {activeTab === 'interviews'    && (!isStudent ? <Interviews token={token} /> : <QuestionBank token={token} />)}
           {activeTab === 'questions'     && <QuestionBank token={token} />}
           {activeTab === 'tracker'       && <SolvedTracker token={token} />}
@@ -416,7 +435,7 @@ function AppInner() {
       </div>
 
       {/* ── Nora AI Recruiter Copilot / Student Mock Coach Floating Widget ── */}
-      {token && user && !isTrialExpired && !(isStudent && activeTab === 'questions') && (
+      {token && user && !isMasterOwner && !isTrialExpired && !(isStudent && activeTab === 'questions') && (
         <NoraCopilotWidget token={token} user={user} />
       )}
 
@@ -449,6 +468,11 @@ function AppInner() {
               <span>Unlock Access via Instant UPI Scanner (₹{isStudent ? 199 : 1999})</span>
               <ArrowRight className="w-4 h-4" />
             </button>
+
+            <p className="text-[11px] font-bold text-[var(--text-secondary)]">
+              Need payment or approval support? Call / WhatsApp:{' '}
+              <a href="tel:+917008185976" className="text-emerald-500 font-mono underline">+91 7008185976</a>
+            </p>
 
             <button
               onClick={handleLogout}

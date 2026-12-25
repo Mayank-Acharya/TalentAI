@@ -17,7 +17,8 @@ import {
   RefreshCw,
   Crown,
   Clock,
-  XCircle
+  XCircle,
+  Phone
 } from 'lucide-react';
 
 interface BillingProps {
@@ -120,6 +121,7 @@ export default function Billing({ token, company, onCompanyUpdate, user }: Billi
 
   // Domestic UPI State
   const [utrNumber, setUtrNumber] = useState('');
+  const [senderUpi, setSenderUpi] = useState('');
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [submittingUpi, setSubmittingUpi] = useState(false);
   const [submittingRazorpay, setSubmittingRazorpay] = useState(false);
@@ -268,6 +270,7 @@ export default function Billing({ token, company, onCompanyUpdate, user }: Billi
         body: JSON.stringify({
           plan: selectedPlan,
           utrNumber: cleanUtr,
+          senderUpi: senderUpi.trim() || undefined,
         }),
       });
 
@@ -275,6 +278,7 @@ export default function Billing({ token, company, onCompanyUpdate, user }: Billi
       if (!res.ok) throw new Error(data.error || 'Payment verification failed');
 
       setUtrNumber('');
+      setSenderUpi('');
       if (data.pendingVerification) {
         setUpiSuccess(data.message || `UTR ${cleanUtr} received! Pending founder bank verification.`);
       } else {
@@ -701,6 +705,13 @@ export default function Billing({ token, company, onCompanyUpdate, user }: Billi
                   required
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg-primary)] text-sm font-mono text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none focus:border-emerald-500"
                 />
+                <input
+                  type="text"
+                  value={senderUpi}
+                  onChange={e => setSenderUpi(e.target.value)}
+                  placeholder="Your UPI ID or Phone No. (optional, for fast verification)"
+                  className="w-full px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg-primary)] text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none focus:border-emerald-500"
+                />
 
                 <button
                   type="submit"
@@ -717,6 +728,16 @@ export default function Billing({ token, company, onCompanyUpdate, user }: Billi
                   )}
                 </button>
               </form>
+
+              <div className="p-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] flex items-center justify-between gap-2 text-xs">
+                <span className="flex items-center gap-1.5 font-bold text-[var(--text-primary)]">
+                  <Phone className="w-3.5 h-3.5 text-emerald-500" />
+                  Payment &amp; Approval Support:
+                </span>
+                <a href="tel:+917008185976" className="font-mono font-extrabold text-emerald-600 hover:underline">
+                  +91 7008185976
+                </a>
+              </div>
             </div>
           </div>
         </div>
@@ -929,10 +950,10 @@ export default function Billing({ token, company, onCompanyUpdate, user }: Billi
         <div className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--bg-card)]">
           <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
             <ShieldCheck className="w-4 h-4 text-blue-500" />
-            <span>Full Money-Back Guarantee</span>
+            <span>Support Helpline: +91 7008185976</span>
           </div>
           <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-            Cancel anytime or contact support within 7 days for a hassle-free refund.
+            Need help with billing, UPI approval, or refunds? Call or WhatsApp <strong>+91 7008185976</strong>.
           </p>
         </div>
       </div>

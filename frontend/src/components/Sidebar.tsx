@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import {
   LayoutDashboard, Video, HelpCircle, Users, FileText,
   CreditCard, Settings, LogOut, Brain, ChevronLeft, ChevronRight,
-  Sparkles, Sun, Moon, Swords, Calendar, Crown, Clock, ArrowRight, Globe,
+  Sparkles, Sun, Moon, Swords, Calendar, Crown, Clock, ArrowRight, Globe, ShieldCheck,
 } from 'lucide-react';
 import { useI18n, UI_LANGUAGES } from '../i18n/I18nContext';
 
@@ -54,7 +54,17 @@ export default function Sidebar({
     }
   }, [user]);
 
-  const menuItems = user?.role === 'STUDENT'
+  const isAdminAccount =
+    isMasterOwner ||
+    user?.role === 'SUPER_ADMIN' ||
+    user?.email?.toLowerCase() === 'mayankacharya0701@gmail.com';
+
+  const menuItems = isAdminAccount
+    ? [
+        { id: 'admin-approvals', label: 'Payment Approvals', icon: ShieldCheck },
+        { id: 'settings',        label: t('nav.settings'),    icon: Settings },
+      ]
+    : user?.role === 'STUDENT'
     ? [
         { id: 'questions',     label: t('nav.practiceBank'), icon: HelpCircle },
         { id: 'tracker',       label: t('nav.tracker'), icon: Calendar },

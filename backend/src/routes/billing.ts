@@ -498,7 +498,76 @@ router.post('/submit-upi-payment', authenticateToken, async (req: AuthRequest, r
   }
 });
 
-// 1c. Founder/Owner endpoints to inspect and approve/reject manual UPI UTR claims
+// 1c. Founder/Owner endpoints to inspect and approve/reject manual UPI UTR claims & all payment records
+router.get('/admin/upi-requests', authenticateToken, async (req: AuthRequest, res: Response) => {
+  if (!isOwnerUser(req.user)) {
+    return res.status(403).json({ error: 'Founder / Super Admin access required' });
+  }
+  try {
+    const subs = await prisma.subscription.findMany({
+      where: {
+        OR: [
+          { stripeSubscriptionId: { not: null } },
+          { userId: { not: null } },
+          { status: { in: ['PENDING_VERIFICATION', 'REJECTED'] } },
+        ],
+      },
+      include: {
+        user: { select: { id: true, name: true, email: true, role: true } },
+        company: { select: { id: true, name: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const requests = subs.map((s) => {
+      const meta = PLAN_CATALOG[s.plan];
+      const rawRef = String(s.stripeSubscriptionId || '');
+      const rawCust = String(s.stripeCustomerId || '');
+      const paymentMethod = rawRef.startsWith('upi_')
+        ? 'UPI QR'
+        : rawRef.startsWith('pay_')
+        ? 'Razorpay'
+        : rawRef.startsWith('cks_') || rawRef.startsWith('sub_')
+        ? 'Dodo Payments'
+        : 'Manual / Direct';
+      const utrNumber = rawRef.startsWith('upi_') ? rawRef.slice(4) : (rawRef || s.id.slice(-8));
+      const payerUpi = rawCust.startsWith('upi_') && !rawCust.startsWith('upi_user_')
+        ? rawCust.slice(4)
+        : (rawCust && !rawCust.startsWith('upi_user_') ? rawCust : '—');
+      const amountInr = Math.round((meta?.inrPaise || 0) / 100);
+      return {
+        id: s.id,
+        status: s.status,
+        plan: s.plan,
+        planLabel: meta?.label || s.plan,
+        amountInr,
+        utrNumber,
+        payerUpi,
+        paymentMethod,
+        createdAt: s.createdAt,
+        expiresAt: s.expiresAt,
+        user: s.user,
+        company: s.company,
+      };
+    });
+
+    const counts = {
+      pendingCount: requests.filter((r) => r.status === 'PENDING_VERIFICATION').length,
+      approvedCount: requests.filter((r) => r.status === 'ACTIVE').length,
+      rejectedCount: requests.filter((r) => r.status === 'REJECTED').length,
+      totalCount: requests.length,
+      approvedRevenueInr: requests
+        .filter((r) => r.status === 'ACTIVE')
+        .reduce((sum, r) => sum + (r.amountInr || 0), 0),
+    };
+
+    return res.json({ requests, counts });
+  } catch (error) {
+    console.error('Admin UPI requests error:', error);
+    return res.status(500).json({ error: 'Failed to load payment requests' });
+  }
+});
+
 router.get('/pending-upi', authenticateToken, async (req: AuthRequest, res: Response) => {
   if (!isOwnerUser(req.user)) {
     return res.status(403).json({ error: 'Founder / Super Admin access required' });
@@ -542,6 +611,16 @@ router.post('/approve-upi/:id', authenticateToken, async (req: AuthRequest, res:
       if (ownerTarget && ownerTarget.role !== 'STUDENT') {
         await syncCompanyNoraQuota(existing.companyId, existing.plan);
       }
+    }
+
+    if (req.user?.id) {
+      await prisma.auditLog.create({
+        data: {
+          userId: req.user.id,
+          action: approve ? 'UPI_PAYMENT_APPROVED' : 'UPI_PAYMENT_REJECTED',
+          details: `${approve ? 'Approved' : 'Rejected'} ${existing.plan} subscription (${existing.stripeSubscriptionId || existing.id})`,
+        },
+      }).catch(() => {});
     }
 
     return res.json({
